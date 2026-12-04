@@ -26,6 +26,10 @@ pub type Handle = Arc<Mutex<Shared>>;
 
 /// Start the panel server. Returns None if the port is taken (another nf-view already serves it).
 pub fn start() -> Option<Handle> {
+    #[cfg(target_arch = "wasm32")]
+    { return None; }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
     let listener = TcpListener::bind(("127.0.0.1", PORT)).ok()?;
     let shared: Handle = Arc::new(Mutex::new(Shared::default()));
     let s = shared.clone();
@@ -50,6 +54,7 @@ pub fn start() -> Option<Handle> {
         }
     }).ok()?;
     Some(shared)
+    }
 }
 
 /// Parse `a=1&b=x` into pairs (values are plain ASCII; `+`/`%20` → space).

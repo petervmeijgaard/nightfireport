@@ -99,7 +99,7 @@ impl DiscIndex {
             if idx.cache_key == key { return idx; }
             eprintln!("weapon assets: cache {} is stale — rescanning", cache_path.display());
         }
-        let t = std::time::Instant::now();
+        let t = web_time::Instant::now();
         let idx = Self::scan(iso, key);
         eprintln!("weapon assets: indexed {} archives ({} skins, {} scripts) in {:.2}s -> {}",
             idx.archives, idx.skins.len(), idx.scripts.len(), t.elapsed().as_secs_f32(), cache_path.display());

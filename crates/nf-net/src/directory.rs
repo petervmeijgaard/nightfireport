@@ -313,7 +313,7 @@ pub struct Directory {
 
 impl Default for Directory {
     fn default() -> Directory {
-        let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0x2545_F491_4F6C_DD1D, |d| d.as_nanos() as u64);
+        let mut seed = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0x2545_F491_4F6C_DD1D, |d| d.as_nanos() as u64);
         seed ^= std::collections::hash_map::RandomState::new().build_hasher().finish();
         if seed == 0 {
             seed = 0x2545_F491_4F6C_DD1D;

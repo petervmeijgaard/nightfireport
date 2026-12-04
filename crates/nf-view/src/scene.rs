@@ -9194,7 +9194,7 @@ impl Scene {
     /// `mp`: the MP match settings on an MP load (`--mp`/net) — the body slots the scene parks
     /// (mp-character-data); `None` on every campaign load (no bodies).
 pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, sequences: HashMap<u8, Vec<Sequence>>, drones: Option<&DroneContext>, difficulty: u32, mp: Option<&nf_game::mp::MpSettings>) -> Scene {
-        let mut t = std::time::Instant::now();
+        let mut t = web_time::Instant::now();
         // cross-process-determinism: the buckets are walked in ASCENDING skeleton id, not HashMap
         // order — a hashcode present under two buckets resolves to the highest-id bucket's entry
         // in every process (a std HashMap's order is per-process random; last-wins over it is a
@@ -9330,7 +9330,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
         }
         let mut npc_pool: Vec<NpcSlot> = Vec::new();
         let sky = level.sky_slot_instances();
-        crate::phase_mark("b1 instances gather (scene/char/npc/sky)", t); t = std::time::Instant::now();
+        crate::phase_mark("b1 instances gather (scene/char/npc/sky)", t); t = web_time::Instant::now();
         let mut groups: Groups = BTreeMap::new();
         let mut bounds = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
         // Level-placed pickups (`Pickup_Create` 0x18dda0 via `parsemap_create_dynamic_objects` type 0xF0),
@@ -9364,7 +9364,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
             }
 
         // The spawn comes from the placement records even when entities are not drawn (Player1 is not a 0x8000 cel).
-        crate::phase_mark("b2 placed pickups", t); t = std::time::Instant::now();
+        crate::phase_mark("b2 placed pickups", t); t = web_time::Instant::now();
         let start = level.instances(false).0.iter()
             .find(|i| level.maps[i.map].objects[i.object].name.trim() == "Player1")
             .map(|i| (i.placement.translation, i.placement.rotation[1]));
@@ -9386,7 +9386,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
         // the snap in `control_link_object_to_cel` 0x1346b8; channels are all 0 here, so triple 1 reads).
         let (room_cels, mut cel_graph) = parse_cel_graph(level);
         let sim_cels = room_cels.clone();
-        crate::phase_mark("b3 cel/portal graph", t); t = std::time::Instant::now();
+        crate::phase_mark("b3 cel/portal graph", t); t = web_time::Instant::now();
         // Bug 3 diagnostic (`NF_COLL=1`): log objects that have collision but are not drawn — the "invisible walls".
         // An object is an invisible wall if it has collision triangles but: it's skipped by the cel pass (flag 0x10),
         // it's a door/searchlight/corona that the static pass skips (drawn elsewhere — but if those paths also skip
@@ -9532,7 +9532,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
             add_instance(level, inst, Layer::World, None, &mut groups, Some(&mut bounds), None, None, None, mult, &room_cels, chain, node);
         }
         let mut characters = Vec::new();
-        crate::phase_mark("b4 static world instances", t); t = std::time::Instant::now();
+        crate::phase_mark("b4 static world instances", t); t = web_time::Instant::now();
         let (mut attachments, mut armed, mut weapons_missing) = (Vec::new(), std::collections::HashSet::new(), 0);
         // Spawner roles of the main map's drone placements, keyed by the placement's own index
         // (the translation key collapsed 0c's bit-identical pairs — 992-0c).
@@ -9753,7 +9753,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
         // The first-person gun models: one character per owned weapon with a first-person skin (`weapon_data+0xDC`),
         // drawn with a sleeve mesh and rigid parts on their bones. The active one is selected each frame
         // in `animate` from `sim.gun.weapon`. The P2K (weapon 2) is always first; others follow the owned list [M].
-        crate::phase_mark("b5a characters + held weapons", t); t = std::time::Instant::now();
+        crate::phase_mark("b5a characters + held weapons", t); t = web_time::Instant::now();
         let mut view_models: HashMap<u8, usize> = HashMap::new();
         if let Some(wd) = drones.and_then(|d| d.weapons.as_ref()) {
             const SLEEVES: [u32; 8] = [0x0200_09d0, 0x0200_0900, 0x0200_01f7, 0x0200_0929, 0x0200_09e6, 0x0200_09ff, 0x0200_0a14, 0x0200_0a13];
@@ -10419,7 +10419,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
         // then PLAYER_BULLET_SLOTS of Bond's. One instance per (slot, mesh) for every distinct projectile mesh the
         // level archive resolves — the others hide (FAR) in `frame_state`.
         let proj_slots = GRENADE_SLOTS + TRACER_SLOTS + PLAYER_BULLET_SLOTS;
-        crate::phase_mark("b5b view models (sleeves/FP)", t); t = std::time::Instant::now();
+        crate::phase_mark("b5b view models (sleeves/FP)", t); t = web_time::Instant::now();
         let mut proj_meshes: Vec<u32> = Vec::new();
         if pools.is_some() {
             for w in 1..0x73usize {
@@ -10466,7 +10466,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
                 }
             }
         }
-        crate::phase_mark("b5c projectile pools", t); t = std::time::Instant::now();
+        crate::phase_mark("b5c projectile pools", t); t = web_time::Instant::now();
         // The sky slots. A slot with a lightning variant draws either its flash pair or its normal pair each
         // tick (`View_DrawSky` 0x1e5ad0:97-98 load the normal +0x10/+0x18, a flash tick swaps in +0x14/+0x1c
         // [M :122-157]); both variants get tagged draws the renderer picks between with the sim's per-slot
@@ -10565,7 +10565,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
         // 0x17ea80 — mesh 0x2000273, kind 1): a static class-0x2A object whose only update is the
         // 1200-tick countdown (0x17eba0), drawn at `obj+0x30` with no rotation. One Effect pool per
         // level archive that resolves the mesh, 4 slots (the game caps nothing; clouds are rare).
-        crate::phase_mark("b5d impact pools (decal/casing/debris/gas)", t); t = std::time::Instant::now();
+        crate::phase_mark("b5d impact pools (decal/casing/debris/gas)", t); t = web_time::Instant::now();
         if pools.is_some() {
             if let Some(&(m, o)) = level.by_hash.get(&0x0200_0273) {
                 let ident = anim::quat_trans_to_mat([0.0, 0.0, 0.0, 1.0], [0.0; 3]);
@@ -10675,7 +10675,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
         // here, so `Layer::World` puts them in the alpha list with the leaves' own blend state [L 13/13].
         // (Added after the searchlight LOD slots below: a 0x8 corona glist draws camera-facing, so the
         // coronas ride posed slots — see `Scene::corona_pos`.)
-        crate::phase_mark("b5e occluder/scan/digit pools", t); t = std::time::Instant::now();
+        crate::phase_mark("b5e occluder/scan/digit pools", t); t = web_time::Instant::now();
         // Wire visuals (`Wire_Create` 0x1981d8, placement type 0x3E): the wire's visual mesh is the placement's
         // object (the celglist), like coronas. The wire placement is a dynamic entity (no 0x8000 CREATE_CEL),
         // so it's filtered from the main instance loop; re-add it here [M 0x1981d8].
@@ -11035,7 +11035,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
         // Searchlight parts (`Searchlight_Create`'s creation order = `part_placements`): each part's object as
         // Character-layer vertices posed by the simulation every tick — the mount and head rotating, the beam
         // cone along the aim, the spot on its ray hit, the corona a camera billboard (docs/systems/world-objects.md).
-        crate::phase_mark("b5f coronas/wires/ladders/misc", t); t = std::time::Instant::now();
+        crate::phase_mark("b5f coronas/wires/ladders/misc", t); t = web_time::Instant::now();
         let mut lock_matrices: Vec<Mat4> = Vec::new();
         let mut door_dims: Vec<Option<PosedDim>> = Vec::new();
         let mut sl_dims: Vec<Option<PosedDim>> = Vec::new();
@@ -11402,7 +11402,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
             let (tv, ti, tc) = groups.values().fold((0usize, 0usize, 0usize), |(a, b, c), g| (a + g.0.len(), b + g.1.len(), c + g.2.len()));
             vertices.reserve(tv); indices.reserve(ti); char_verts.reserve(tc);
         }
-        crate::phase_mark("b5 characters + attachments + pools", t); t = std::time::Instant::now();
+        crate::phase_mark("b5 characters + attachments + pools", t); t = web_time::Instant::now();
         let mut char_vertex_start = None;
         for ((layer, ikey, _, chain, key, draw, lflags), (vs, is, cv, centre, mut radius, cel, node)) in groups {
             let skin = (ikey[2] == SKIN_TAG).then(|| (ikey[0], ikey[1].checked_sub(1)));
@@ -11433,7 +11433,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
             char_verts.extend(cv);
         }
         let keys: BTreeSet<(usize, u32)> = materials.iter().filter_map(|m| m.key).collect();
-        crate::phase_mark("b6 materials assembly", t); t = std::time::Instant::now();
+        crate::phase_mark("b6 materials assembly", t); t = web_time::Instant::now();
         // Bug 1 diagnostic: how many world materials have no texture (render as the white fallback). A high count on a
         // non-07000005 level would explain "ghostly white": texture × white vertex × GAIN → white.
         let untextured = materials.iter().filter(|m| m.key.is_none()).count();
@@ -11463,7 +11463,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
         let stats = format!("{} world instances ({hidden} skipped by the cel pass: flag 0x10), {} animated character meshes, {chars_missing} drones with a skin from another archive, {} sky objects, {missing} unresolved, {} triangles, {} materials, {n_seq} sequences",
             instances.len(), characters.len(), sky.iter().filter(|s| !s.flash).count(), indices.len() / 3, materials.len());
         let char_vertex_start = char_vertex_start.unwrap_or(vertices.len());
-        crate::phase_mark("b7 texture decode", t); t = std::time::Instant::now();
+        crate::phase_mark("b7 texture decode", t); t = web_time::Instant::now();
         for c in characters.iter_mut() {
             c.floor = floor_below(&vertices, &indices, &materials, [c.matrix[3][0], c.matrix[3][1], c.matrix[3][2]]);
         }
@@ -11473,13 +11473,13 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
             }
         }
         let started = characters.iter().filter(|c| c.start.as_ref().is_some_and(|s| !s.sequences.is_empty())).count();
-        crate::phase_mark("b8 floor_below", t); t = std::time::Instant::now();
+        crate::phase_mark("b8 floor_below", t); t = web_time::Instant::now();
         let flashes = attachments.iter().filter(|a| a.flash.is_some()).count();
         let held_back = characters.iter().filter(|c| matches!(c.role, drone::SpawnRole::Reinforcement { .. })).count();
         let stats = format!("{stats}; {started}/{} characters with their start animation; {} weapons held ({weapons_missing} without mesh or datum), {flashes} with a muzzle flash; {held_back} character meshes held back by spawners (R shows them); {script_objects} script objects", characters.len(), attachments.iter().filter(|a| a.script.is_none() && a.flash.is_none() && a.tracer.is_none()).count());
         // The guard AI: one drone per main-map drone placement present at level start; characters map to it by
         // placement translation.
-        crate::phase_mark("b9 sim create", t); t = std::time::Instant::now();
+        crate::phase_mark("b9 sim create", t); t = web_time::Instant::now();
         // cross-process-determinism: same resolution rule as `by_hash` above — ascending skeleton
         // id, so a duplicate hashcode resolves identically in every process.
         let seqs: HashMap<u32, Sequence> = sk_keys.iter().flat_map(|&sk| sequences[&sk].iter().map(|s| (s.hashcode, s.clone()))).collect();
@@ -11557,7 +11557,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
                 }).collect();
                 world.attribute_scope(&instance_cell);
             }
-            crate::phase_mark("b9a collision world + scope", t); let mut t9 = std::time::Instant::now();
+            crate::phase_mark("b9a collision world + scope", t); let mut t9 = web_time::Instant::now();
             let nav = nf_game::nav::Network::build(level.maps[m].ai_network.as_ref().unwrap_or(&Default::default()), &world, d.level_id);
             let covers = nf_game::cover::build(level, &nav, &world);
             let ai_points = nf_game::aipoint::build(&level.maps[level.main_map().unwrap()].placements, &nav, &world);
@@ -11861,7 +11861,7 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
             })
         });
         let fog = drones.and_then(|d| fog_for(d.level_id));
-        crate::phase_mark("b9 sim create (total)", t); t = std::time::Instant::now();
+        crate::phase_mark("b9 sim create (total)", t); t = web_time::Instant::now();
         let snow_texture = level.maps.iter().enumerate().find_map(|(mi, m)| m.textures.iter().find(|t| t.hashcode == 0x0300_0045).map(|t| {
             TextureImage::from_texture(mi, t)
         }));

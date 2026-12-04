@@ -39,14 +39,19 @@ struct Pool {
 fn pool() -> &'static Pool {
     static P: OnceLock<&'static Pool> = OnceLock::new();
     P.get_or_init(|| {
-        let workers = std::env::var("NF_POSE_THREADS").ok().and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()) / 6)
-            .min(MAX_SLOTS - 1).min(3);
+        let workers = if cfg!(target_arch = "wasm32") {
+            0
+        } else {
+            std::env::var("NF_POSE_THREADS").ok().and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()) / 6)
+                .min(MAX_SLOTS - 1).min(3)
+        };
         let p: &'static Pool = Box::leak(Box::new(Pool {
             workers, gen: AtomicU64::new(0), n: AtomicUsize::new(0), next: AtomicUsize::new(0),
             closed: AtomicBool::new(true), active: AtomicUsize::new(0), job: Mutex::new(None),
             park: Mutex::new(0), wake: Condvar::new(),
         }));
+        #[cfg(not(target_arch = "wasm32"))]
         for slot in 1..=workers {
             std::thread::Builder::new().name(format!("nf-pose-{slot}")).spawn(move || worker(p, slot)).expect("pose worker");
         }
@@ -57,6 +62,7 @@ fn pool() -> &'static Pool {
 /// The pool threads in use (0 = `run` is a plain loop on the caller).
 pub fn workers() -> usize { pool().workers }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn worker(p: &'static Pool, slot: usize) {
     let mut seen = 0u64;
     loop {
@@ -150,7 +156,7 @@ mod tests {
             let f = |i: usize, slot: usize| {
                 if slot == 0 && i > 0 { panic!("item {i} on the caller"); }
                 ran.fetch_add(data[i] as usize & 1, SeqCst);
-                std::thread::sleep(std::time::Duration::from_micros(50));
+                nf_formats::host::sleep(std::time::Duration::from_micros(50));
             };
             run(data.len(), &f);
         }));

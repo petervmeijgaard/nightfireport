@@ -82,7 +82,7 @@ pub fn spawn_mapper(port: u16, cfg: &ReachConfig) -> Arc<Mutex<MapperResult>> {
     let cell = Arc::new(Mutex::new(MapperResult::default()));
     let out = cell.clone();
     let cfg = cfg.clone();
-    std::thread::spawn(move || {
+    let run = move || {
         // STUN names first: a joiner (map off) needs only these.
         let stun: Vec<SocketAddr> = cfg
             .stun_servers
@@ -97,7 +97,13 @@ pub fn spawn_mapper(port: u16, cfg: &ReachConfig) -> Arc<Mutex<MapperResult>> {
         if let Ok(mut c) = out.lock() {
             c.outcome = Some(outcome);
         }
-    });
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::spawn(run);
+    }
+    #[cfg(target_arch = "wasm32")]
+    run();
     cell
 }
 
@@ -319,14 +325,22 @@ impl HostReach {
         let port = self.port;
         match self.outcome.clone() {
             Some(MapOutcome::Upnp { gw, public, .. }) => {
-                std::thread::spawn(move || {
+                let run = move || {
                     let _ = gw.add_mapping(public.port(), port, LEASE_S);
-                });
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                { std::thread::spawn(run); }
+                #[cfg(target_arch = "wasm32")]
+                run();
             }
             Some(MapOutcome::NatPmp { gw, .. }) => {
-                std::thread::spawn(move || {
+                let run = move || {
                     let _ = natpmp::map_port(gw, port, LEASE_S);
-                });
+                };
+                #[cfg(not(target_arch = "wasm32"))]
+                { std::thread::spawn(run); }
+                #[cfg(target_arch = "wasm32")]
+                run();
             }
             _ => {}
         }

@@ -422,7 +422,7 @@ mod census {
             crate::attach_headless_sound(&mut scene);
             let Some(sim) = scene.sim.as_mut() else { continue };
             let Some(snd) = sim.headless_sound.as_mut() else { continue };
-            let t0 = std::time::Instant::now();
+            let t0 = web_time::Instant::now();
             snd.0.driver.predecode_now();
             eprintln!("[predecode] {level} {:.1} MB in {:.0} ms", snd.0.driver.cached_pcm_bytes() as f64 / 1048576.0, t0.elapsed().as_secs_f64() * 1000.0);
         }

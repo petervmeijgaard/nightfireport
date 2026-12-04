@@ -28,6 +28,7 @@ pub mod elf;
 pub mod filelist;
 pub mod golden;
 pub mod hitbox;
+pub mod host;
 pub mod hud;
 pub mod identity;
 pub mod iso9660;

@@ -103,7 +103,7 @@ pub struct Ui {
     pub scroll: usize,
     pub mouse: (f32, f32),
     pub hover: Option<usize>,
-    last_click: Option<(std::time::Instant, usize)>,
+    last_click: Option<(web_time::Instant, usize)>,
 }
 
 /// Move to `page` (a `dev::PAGES` index): selection 0, filter cleared.
@@ -164,7 +164,7 @@ pub fn input(inp: &Input, d: &mut Dev, ui: &mut Ui, rows: &[dev::MenuRow], size:
             let (mx, my) = ui.mouse;
             if let Some(t) = lay.tabs.iter().position(|r| r.contains(mx, my)) { set_page(d, ui, TAB_PAGES[t]); return Request::Redraw; }
             if let Some(&(i, _)) = lay.rows.iter().find(|(_, r)| r.contains(mx, my)) {
-                let now = std::time::Instant::now();
+                let now = web_time::Instant::now();
                 let double = ui.last_click.is_some_and(|(t, j)| j == i && now.duration_since(t).as_millis() < 450);
                 d.menu_sel = i;
                 ui.last_click = Some((now, i));
@@ -350,7 +350,7 @@ pub struct DevWindow {
     vbuf: wgpu::Buffer,
     vcap: usize,
     pub ui: Ui,
-    last_tick: std::time::Instant,
+    last_tick: web_time::Instant,
 }
 
 impl DevWindow {
@@ -409,14 +409,14 @@ impl DevWindow {
         let vcap = 16384;
         let vbuf = device.create_buffer(&wgpu::BufferDescriptor { label: Some("dev window"), size: (vcap * std::mem::size_of::<HudVertex>()) as u64, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
         window.request_redraw();
-        Some(DevWindow { window, surface, config, pipeline, bgs: vec![white, font], vbuf, vcap, ui: Ui::default(), last_tick: std::time::Instant::now() })
+        Some(DevWindow { window, surface, config, pipeline, bgs: vec![white, font], vbuf, vcap, ui: Ui::default(), last_tick: web_time::Instant::now() })
     }
 
     pub fn id(&self) -> winit::window::WindowId { self.window.id() }
 
     /// Called every game frame: refresh the window ~6 times a second (Bond's spot, health, the status line).
     pub fn tick(&mut self) {
-        if self.last_tick.elapsed().as_millis() >= 160 { self.last_tick = std::time::Instant::now(); self.window.request_redraw(); }
+        if self.last_tick.elapsed().as_millis() >= 160 { self.last_tick = web_time::Instant::now(); self.window.request_redraw(); }
     }
 
     /// Show and raise the window (F2 in the game window).

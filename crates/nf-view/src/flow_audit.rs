@@ -47,11 +47,11 @@ impl Player {
 
     /// The load's hold is wall time (`LOADING_HOLD`).
     fn finish_load(&mut self) {
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         while self.h.app.async_load.is_some() {
             assert!(t0.elapsed().as_secs_f32() < 60.0, "the load never finished");
             self.h.frame(1.0 / self.hz as f32);
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            nf_formats::host::sleep(std::time::Duration::from_millis(2));
         }
     }
 
@@ -573,7 +573,7 @@ fn a_new_codename_saves_and_loads_from_the_list() {
     assert_eq!(p.fe().active_profile.as_deref(), Some("QZ"), "the codename rides the mission");
     let saved = |d: &std::path::Path| std::fs::metadata(nf_game::profile::Profile::path_in(d, "QZ")).unwrap().modified().unwrap();
     let before = saved(&dir);
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    nf_formats::host::sleep(std::time::Duration::from_millis(50));
     p.key(K::Enter);
     p.wait(0.2);
     assert!(p.fe().results_box, "the save prompt: improved {}", p.fe().results_improved);
@@ -598,7 +598,7 @@ fn a_new_codename_saves_and_loads_from_the_list() {
     p.press(K::Enter, "the wheel", |f| f.page == Page::CnMenu);
     p.press(K::ArrowDown, "the Save row", |f| f.cursor == 6);
     let before = saved(&dir);
-    std::thread::sleep(std::time::Duration::from_millis(50));
+    nf_formats::host::sleep(std::time::Duration::from_millis(50));
     p.key(K::Enter);
     p.wait(0.2);
     assert!(p.fe().card.awaiting, "the overwrite question");

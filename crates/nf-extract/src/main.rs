@@ -791,7 +791,7 @@ fn coll_floor(iso: &IsoImage, level_name: &str) -> Result<()> {
     let data = iso.read_bytes(bin.lba as u64 * 2048 + fe.offset as u64, fe.size as u64)?;
     let level = Level::parse(&data)?;
     let (cels, _) = level.instances(true);
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     let world = nf_game::world::CollisionWorld::build(&level, &cels);
     println!("{} collision triangles from {} cel instances ({:?})", world.triangle_count(), cels.len(), t.elapsed());
     let Some(m) = level.main_map() else { return Ok(()) };
@@ -973,7 +973,7 @@ fn coll_obj(iso: &IsoImage, level_name: &str, map_idx: usize, obj_idx: usize) ->
 fn weapons(iso: &IsoImage, live: Option<&str>) -> Result<()> {
     use nf_formats::weapon::{WeaponData, RECORD};
     let elf = iso.read_file(iso.find("/ACTION.ELF").context("no ACTION.ELF")?)?;
-    let t = std::time::Instant::now();
+    let t = web_time::Instant::now();
     let wd = WeaponData::from_action_elf(&elf)?;
     println!("{} records built in {:?}; SHA-1 {}", wd.records.len(), t.elapsed(), nf_formats::sha1::hex(&nf_formats::sha1::sha1(&wd.bytes())));
     for (w, _) in wd.records.iter().enumerate() {

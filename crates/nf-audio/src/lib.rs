@@ -606,19 +606,25 @@ impl Output {
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (sh, stop) = (shared.clone(), Arc::new(std::sync::atomic::AtomicBool::new(false)));
         let st = stop.clone();
-        let thread = std::thread::spawn(move || {
+        #[cfg(not(target_arch = "wasm32"))]
+        let thread = Some(std::thread::spawn(move || {
             let mut mixer = Mixer::new(rate, 2);
             let mut buf = vec![0.0f32; block * 2];
             let period = std::time::Duration::from_secs_f64(block as f64 / rate as f64);
-            let mut next = std::time::Instant::now();
+            let mut next = web_time::Instant::now();
             while !st.load(std::sync::atomic::Ordering::Relaxed) {
                 { let mut s = sh.lock().unwrap(); mixer.mix(&mut s, &mut buf); }
                 next += period;
-                let now = std::time::Instant::now();
-                if next > now { std::thread::sleep(next - now); } else { next = now; }
+                let now = web_time::Instant::now();
+                if next > now { nf_formats::host::sleep(next - now); } else { next = now; }
             }
-        });
-        Output { _stream: None, _null: Some(NullMixer { stop, thread: Some(thread) }), shared, rate }
+        }));
+        #[cfg(target_arch = "wasm32")]
+        let thread = {
+            let _ = (st, sh, rate, block);
+            None
+        };
+        Output { _stream: None, _null: Some(NullMixer { stop, thread }), shared, rate }
     }
 
     /// Queues the batch for the next mix (`Shared::queue`: a key-on clears the voice's pending end).

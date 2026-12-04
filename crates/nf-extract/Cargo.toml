@@ -10,6 +10,7 @@ nf-formats = { path = "../nf-formats" }
 nf-game = { path = "../nf-game" }
 nf-view = { path = "../nf-view" }
 anyhow.workspace = true
+web-time = "1.1"
 
 [[bin]]
 name = "nf-extract"

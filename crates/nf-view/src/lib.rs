@@ -67,7 +67,7 @@ use std::sync::Arc;
 /// `load_impl` and `Scene::build` mark their phases here; the probe test reads them back.
 /// Collection is always on but costs one `Instant::now` + a Vec push per phase (a few dozen per
 /// load — noise against multi-second loads); it never feeds the Sim (no wall-clock in game state).
-pub(crate) fn phase_mark(name: &'static str, t: std::time::Instant) {
+pub(crate) fn phase_mark(name: &'static str, t: web_time::Instant) {
     LOAD_PHASES.with(|p| p.borrow_mut().push((name, t.elapsed().as_secs_f64())));
 }
 /// Clears the phase log for the calling thread (the probe calls it before each timed load).
@@ -1049,16 +1049,16 @@ fn load_impl(iso_path: &str, archive: &str, all: bool, save: Option<&nf_game::pl
 fn load_impl_gc(iso_path: &str, archive: &str, all: bool, save: Option<&nf_game::player::RamSave>, dev: bool, give: &[u8], mp: bool, mp_settings: Option<nf_game::mp::MpSettings>, difficulty: u32, bonus: u64, game_complete: bool) -> Result<scene::Scene> {
     use nf_formats::{anim::Sequence, character, levelbin::LevelBin};
     use std::collections::HashMap;
-    let mut t = std::time::Instant::now();
+    let mut t = web_time::Instant::now();
     let iso = IsoImage::open(iso_path)?;
     let (entries, bin) = disc::files_bin_entries(&iso)?;
-    phase_mark("01 iso open + FILES.BIN", t); t = std::time::Instant::now();
+    phase_mark("01 iso open + FILES.BIN", t); t = web_time::Instant::now();
     let read = |name: &str| -> Result<Option<Vec<u8>>> {
         let Some(fe) = entries.iter().find(|e| e.name.eq_ignore_ascii_case(name)) else { return Ok(None) };
         Ok(Some(iso.read_bytes(bin.lba as u64 * 2048 + fe.offset as u64, fe.size as u64)?))
     };
     let data = read(archive)?.with_context(|| format!("no {archive} in FILES.BIN"))?;
-    phase_mark("02 archive read", t); t = std::time::Instant::now();
+    phase_mark("02 archive read", t); t = web_time::Instant::now();
     let mut level = Level::parse(&data)?;
     // ── The session object table (`models-weapons-items`) ───────────────────────────────────────────
     // `hashtable_delete_hashtype` is called from the loadable-pack path ONLY (`LoadableLoad`
@@ -1105,7 +1105,7 @@ fn load_impl_gc(iso_path: &str, archive: &str, all: bool, save: Option<&nf_game:
         // The game frees each seq's +0x84/+0x88 frame buffers with `AnimSeqDelete` (0x1c72e0) when its
         // script dies; the port's `Sequence` owns its decoded channels and drops with these maps.
     }
-    phase_mark("03 level+levelbin parse, skeletons, 07F sequences", t); t = std::time::Instant::now();
+    phase_mark("03 level+levelbin parse, skeletons, 07F sequences", t); t = web_time::Instant::now();
     // The level's own sleeve, before any merge lends foreign ones (see the substitution below).
     let own_sleeve = SLEEVES.iter().copied().find(|h| level.by_hash.contains_key(h));
     // The front-end map (0x07000048) skips the merge: it places no character, no pickup and no
@@ -1116,7 +1116,7 @@ fn load_impl_gc(iso_path: &str, archive: &str, all: bool, save: Option<&nf_game:
     if !is_front_end_archive(archive) {
         merge_weapon_models(&iso, &read, &archive[..8], &mut level)?;
     }
-    phase_mark("04 weapon-models merge", t); t = std::time::Instant::now();
+    phase_mark("04 weapon-models merge", t); t = web_time::Instant::now();
 
     // The dev view models (folded 190-fix-dev2): each level archive ships only its own weapons'
     // first-person skins (+0xDC), so the dev panel's "no 1st-person model here" covers most weapons.
@@ -1233,7 +1233,7 @@ fn load_impl_gc(iso_path: &str, archive: &str, all: bool, save: Option<&nf_game:
         };
         if let Some(wd) = weapons_table.as_ref() {
             let index = weapon_assets::DiscIndex::for_iso(&iso, iso_path);
-            let t = std::time::Instant::now();
+            let t = web_time::Instant::now();
             let have_scripts: std::collections::HashSet<u32> = level_scripts.keys().copied().collect();
             let st = weapon_assets::merge_weapon_assets(&iso, &read, &mut level, &mut skeletons, &mut sequences,
                 &mut level_scripts, &have_scripts, &gameplay_skeletons, wd, &weapon_wanted, &index, dev,
@@ -1274,7 +1274,7 @@ fn load_impl_gc(iso_path: &str, archive: &str, all: bool, save: Option<&nf_game:
         },
     };
     let loadout_skins_post_assets: std::collections::HashSet<u32> = level.skins.keys().copied().collect();
-    phase_mark("05 weapon_data (ACTION.ELF)", t); t = std::time::Instant::now();
+    phase_mark("05 weapon_data (ACTION.ELF)", t); t = web_time::Instant::now();
 
     // G-021 (models-characters): drone placements whose skin (placement param 0) is not in their
     // level's archive — 33 of them on 2 levels [D scan]. TWO mechanisms, read off the decompile:
@@ -1524,7 +1524,7 @@ fn load_impl_gc(iso_path: &str, archive: &str, all: bool, save: Option<&nf_game:
         eprintln!("loadable pack {pack_name}: {} scripts, {} sequences (for {hash:08x})", plb.entries.iter().filter(|e| e.kind == 7).count(), plb.entries.iter().filter(|e| e.kind == 4).count());
     }
     // Drone start animations: ACTION.ELF's tables (read through its symbols) and the level's scripts (type 5).
-    phase_mark("06 skin merge + loadable packs", t); t = std::time::Instant::now();
+    phase_mark("06 skin merge + loadable packs", t); t = web_time::Instant::now();
     let elf = iso.read_file(iso.find("/ACTION.ELF").context("no ACTION.ELF on the disc")?)?;
     // mp-character-data: the bot slots' character word BEFORE the scene build — `BOT_init`
     // 0x1249e8:160 writes the bot record's character byte (+0x10) into
@@ -1584,7 +1584,7 @@ fn load_impl_gc(iso_path: &str, archive: &str, all: bool, save: Option<&nf_game:
         carry_rng: CARRY_RNG.with(|c| c.borrow().clone()),
     };
     let mut scene = scene::Scene::build(&level, !all, &skeletons, sequences, Some(&drones), difficulty, mp_settings.as_ref());
-    phase_mark("07 scene build (Scene::build)", t); t = std::time::Instant::now();
+    phase_mark("07 scene build (Scene::build)", t); t = web_time::Instant::now();
     // The MP radar's textures (hud::MP_TEXTURES) — MP scenes only: the SP pane list has no radar.
     if mp {
         for h in hud::MP_TEXTURES.into_iter().chain([hud::HEADER_FONT_TEX]) {
@@ -1670,7 +1670,7 @@ fn load_impl_gc(iso_path: &str, archive: &str, all: bool, save: Option<&nf_game:
         eprintln!("animated textures: {anim}");
     }
     // The level's sound bank (`Sound_Ready`): its hash's slot in SBINFO.SBI, then SB_<slot>.{SHF,SFX,SBF}.
-    phase_mark("08 woman + lang", t); t = std::time::Instant::now();
+    phase_mark("08 woman + lang", t); t = web_time::Instant::now();
     let mut scene = scene;
     let level_id = u32::from_str_radix(&archive[..8], 16).unwrap_or(0);
     scene.sound_bank = (|| -> Option<(usize, nf_formats::soundbank::Bank, Vec<u8>)> {
@@ -1710,7 +1710,7 @@ fn load_impl_gc(iso_path: &str, archive: &str, all: bool, save: Option<&nf_game:
     })();
     // Music (`Sound_Ready` → `Music_Event(0, level)`; docs/systems/music.md): the MapMusic / MapDroneData tables, and
     // the level's track through MFXINFO.MXI to PS2/MUSIC/MFX_<n>.{SMF,SSD}.
-    phase_mark("09 sound banks + streams", t); t = std::time::Instant::now();
+    phase_mark("09 sound banks + streams", t); t = web_time::Instant::now();
     scene.music_tables = nf_formats::music::tables(&elf).map_err(|e| eprintln!("music tables: {e}")).ok();
     // The music logic rides every load (the game's `Sound_Ready` runs before the first frame whether or
     // not an output device exists); the audio driver takes the tables later in `build_sound`.
@@ -2222,13 +2222,13 @@ pub fn level_archive_name(code: u32) -> String { format!("{:08x}.bin", code & 0x
 /// `NF_FPSLOG` (the port's own measuring aid): accumulates whole-frame times and prints, once a
 /// second, the frame count, the average and the worst frame in ms.
 /// The on-screen frame counter: presented frames per half-second window, shown as frames/s.
-struct FpsMeter { start: Option<std::time::Instant>, frames: u32, shown: f32 }
+struct FpsMeter { start: Option<web_time::Instant>, frames: u32, shown: f32 }
 
 impl Default for FpsMeter { fn default() -> Self { FpsMeter { start: None, frames: 0, shown: 0.0 } } }
 
 impl FpsMeter {
     fn frame(&mut self) {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         let start = *self.start.get_or_insert(now);
         self.frames += 1;
         let el = (now - start).as_secs_f32();
@@ -2250,16 +2250,16 @@ fn frame_part(i: usize, d: std::time::Duration) {
 
 fn fps_log(frame: std::time::Duration) {
     use std::sync::Mutex;
-    static ACC: Mutex<Option<(std::time::Instant, u32, f64, f64)>> = Mutex::new(None);
+    static ACC: Mutex<Option<(web_time::Instant, u32, f64, f64)>> = Mutex::new(None);
     let Ok(mut acc) = ACC.lock() else { return };
     let ms = frame.as_secs_f64() * 1000.0;
-    let a = acc.get_or_insert((std::time::Instant::now(), 0, 0.0, 0.0));
+    let a = acc.get_or_insert((web_time::Instant::now(), 0, 0.0, 0.0));
     a.1 += 1; a.2 += ms; a.3 = a.3.max(ms);
     if a.0.elapsed().as_secs_f64() >= 1.0 {
         let parts = FRAME_PARTS.lock().map(|mut p| std::mem::take(&mut *p)).unwrap_or_default();
         let n = a.1.max(1) as f64;
         { let __m = format!("[fps] {} frames, avg {:.2} ms, worst {:.2} ms | ticks avg {:.2} worst {:.2} | to submit avg {:.2} worst {:.2} | submit+present avg {:.2} worst {:.2} | palette build avg {:.2} worst {:.2} | blend+upload avg {:.2} worst {:.2} | render encode avg {:.2} worst {:.2} | tick frames {}", a.1, a.2 / a.1 as f64, a.3,
-            parts[0] / n, parts[1], parts[2] / n, parts[3], parts[4] / n, parts[5], parts[6] / n, parts[7], parts[8] / n, parts[9], parts[10] / n, parts[11], PAL_REBUILDS.swap(0, std::sync::atomic::Ordering::Relaxed)); std::thread::spawn(move || eprintln!("{__m}")); }
+            parts[0] / n, parts[1], parts[2] / n, parts[3], parts[4] / n, parts[5], parts[6] / n, parts[7], parts[8] / n, parts[9], parts[10] / n, parts[11], PAL_REBUILDS.swap(0, std::sync::atomic::Ordering::Relaxed)); nf_formats::host::spawn(move || eprintln!("{__m}")); }
         *acc = None;
     }
 }
@@ -3212,21 +3212,21 @@ fn shot(scene: &scene::Scene, cam: &Camera, out: &str, choice: Option<usize>, ti
     r.screen_offset = screen_frac(shot_screen_pos());
     // `NF_BENCH=N`: time the per-frame CPU side N times (posing + vertex build, and the upload) for profiling.
     if let Some(n) = std::env::var("NF_BENCH").ok().and_then(|v| v.parse::<u32>().ok()) {
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         for _ in 0..n { let _ = scene.animate(choice, time, opts); }
-        let t1 = std::time::Instant::now();
+        let t1 = web_time::Instant::now();
         let mut v = Vec::new();
         for _ in 0..n { v = posed_vertices(scene, choice, time, opts); }
-        let t2 = std::time::Instant::now();
+        let t2 = web_time::Instant::now();
         let _ = &v;
         queue.submit([]); let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        let t3 = std::time::Instant::now();
-        let ms = |a: std::time::Instant, b: std::time::Instant| (b - a).as_secs_f64() * 1000.0 / n as f64;
+        let t3 = web_time::Instant::now();
+        let ms = |a: web_time::Instant, b: web_time::Instant| (b - a).as_secs_f64() * 1000.0 / n as f64;
         eprintln!("[bench] {} char vertices: animate {:.2} ms, posed_vertices (incl. animate) {:.2} ms, upload {:.2} ms", v.len(), ms(t0, t1), ms(t1, t2), ms(t2, t3));
-        let t4 = std::time::Instant::now();
+        let t4 = web_time::Instant::now();
         for _ in 0..n { r.update_skin(&queue, scene, choice, time, opts, None); }
         queue.submit([]); let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        eprintln!("[bench] GPU path: palette build + upload {:.2} ms", ms(t4, std::time::Instant::now()));
+        eprintln!("[bench] GPU path: palette build + upload {:.2} ms", ms(t4, web_time::Instant::now()));
     }
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
@@ -3293,7 +3293,7 @@ struct App {
     /// Fire button held (left mouse while grabbed) and aim mode (a pad's L1; never set by the mouse, D-002).
     trigger: bool,
     aiming: bool,
-    last: std::time::Instant,
+    last: web_time::Instant,
     /// Animation: `None` = the game's start animations; `Some(k)` = the k-th sequence per skeleton (`[` / `]`);
     /// time in 60 Hz ticks; paused (`P`).
     choice: Option<usize>,
@@ -3433,7 +3433,7 @@ struct App {
     /// The always-on frame counter (top right): frames actually presented, counted over half-second
     /// windows — a port readout, never in the Sim.
     fps_meter: FpsMeter,
-    frame_start: std::time::Instant,
+    frame_start: web_time::Instant,
     /// The front end (fix-menus): Some while a menu page is up (title / main / mission select /
     /// difficulty / options / pause / results). None = playing a mission directly.
     fe: Option<menu::FrontEnd>,
@@ -3505,7 +3505,7 @@ struct App {
     net_end_wait: Option<NetEndWait>,
     /// The online match's wall clock (set when its level swaps in): the lockstep runs to
     /// `elapsed · 60` ticks, catching up after a stall instead of dropping the stalled ticks.
-    net_clock: Option<std::time::Instant>,
+    net_clock: Option<web_time::Instant>,
     /// net-internet: the online tick budget's stall smoothing (`nf_net::pace::TickPacer`).
     net_pacer: nf_net::pace::TickPacer,
     /// net-desync-resync: this machine is resyncing after a state-hash mismatch —
@@ -3526,7 +3526,7 @@ struct App {
     desync_report: Option<String>,
     /// net-desync-detail: the desync tick being diagnosed (the exchange window — the report or
     /// the fail box follows).
-    desync_wait: Option<(u32, std::time::Instant)>,
+    desync_wait: Option<(u32, web_time::Instant)>,
     /// The `--net-host` demo arm: the settings waiting for the first client to join (the lobby
     /// pages are separate; the flag path starts the match as soon as someone connects).
     net_armed: Option<nf_game::mp::MpSettings>,
@@ -3648,7 +3648,7 @@ struct NetEndWait {
     /// The host's own board fold, to compare the acks against.
     board_hash: u64,
     /// Wall deadline — a dead peer can't hold the debriefing forever.
-    deadline: std::time::Instant,
+    deadline: web_time::Instant,
     /// Whether any ack's fold disagreed with the host's own board.
     board_mismatch: bool,
 }
@@ -3750,10 +3750,10 @@ impl App {
     /// script, so a slow boot or load never lands presses on the wrong page.
     fn menu_script_tick(&mut self) {
         use std::sync::atomic::Ordering::Relaxed;
-        static LAST: std::sync::OnceLock<std::sync::Mutex<std::time::Instant>> = std::sync::OnceLock::new();
+        static LAST: std::sync::OnceLock<std::sync::Mutex<web_time::Instant>> = std::sync::OnceLock::new();
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let Ok(spec) = std::env::var("NF_MENU_SCRIPT") else { return };
-        let last = LAST.get_or_init(|| std::sync::Mutex::new(std::time::Instant::now()));
+        let last = LAST.get_or_init(|| std::sync::Mutex::new(web_time::Instant::now()));
         let steps: Vec<(u64, &str)> = spec.split(',').filter_map(|s| s.split_once(':')).filter_map(|(a, b)| Some((a.trim().parse().ok()?, b.trim()))).collect();
         while let Some(&(delay, step)) = steps.get(NEXT.load(Relaxed)) {
             let since = last.lock().map(|l| l.elapsed().as_millis() as u64).unwrap_or(0);
@@ -3765,7 +3765,7 @@ impl App {
                 break; // no menu input while a level load runs
             }
             NEXT.fetch_add(1, Relaxed);
-            if let Ok(mut l) = last.lock() { *l = std::time::Instant::now(); }
+            if let Ok(mut l) = last.lock() { *l = web_time::Instant::now(); }
             use menu::Action as MA;
             // "down*30" repeats a press.
             let (step, times) = match step.split_once('*') { Some((s, n)) => (s, n.parse().unwrap_or(1)), None => (step, 1usize) };
@@ -4245,7 +4245,7 @@ impl App {
         // pool many times a second.
         // One pick per load (`loading::HintPick` [M ResetMap_GenLoadScreen 0x1d5de0]): the port re-picked
         // every redraw with a clock seed, so the hint line flickered through the pool.
-        let mut seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1) | 1;
+        let mut seed = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1) | 1;
         let hint = self.loading_hint.get(level, || { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; seed >> 8 });
         let hud = match self.scene.hud.as_ref() {
             Some(t) => menu::loading_overlay(&t.font, lang, &self.scene.hud_textures, aspect, level, hint, dots),
@@ -4481,7 +4481,7 @@ impl App {
         if self.net.is_some() && self.net_await_load {
             self.net_await_load = false;
             self.net_tick = 0;
-            self.net_clock = Some(std::time::Instant::now());
+            self.net_clock = Some(web_time::Instant::now());
             self.net_pacer.reset();
             // The first `input_delay` ticks have no sampled input (nothing ran that many ticks
             // before them): every machine submits NEUTRAL for its own slot there, so tick 0 is ready
@@ -4646,7 +4646,7 @@ impl App {
                     acked: Vec::new(),
                     gone: Vec::new(),
                     board_hash: bh,
-                    deadline: std::time::Instant::now() + std::time::Duration::from_secs(15),
+                    deadline: web_time::Instant::now() + std::time::Duration::from_secs(15),
                     board_mismatch: false,
                 });
             } else {
@@ -5401,7 +5401,7 @@ impl App {
                             }
                         }
                     }
-                    let done = self.net_end_wait.as_ref().is_some_and(|w| w.done() || std::time::Instant::now() >= w.deadline);
+                    let done = self.net_end_wait.as_ref().is_some_and(|w| w.done() || web_time::Instant::now() >= w.deadline);
                     if done {
                         let mismatch = self.net_end_wait.as_ref().is_some_and(|w| w.board_mismatch);
                         let timed_out = self.net_end_wait.as_ref().is_some_and(|w| !w.done());
@@ -5603,7 +5603,7 @@ impl App {
                                 // completed within 3 s, the plain fail box otherwise;
                                 // the match never freezes longer than the exchange's
                                 // 3 s either way.
-                                self.desync_wait = Some((tick, std::time::Instant::now()));
+                                self.desync_wait = Some((tick, web_time::Instant::now()));
                             }
                             mpnet::CoreEvent::HashComps { tick, comps } => {
                                 for a in self.desync_watch.on_peer_comps(tick, comps) {
@@ -5712,7 +5712,7 @@ impl App {
                                 // arrived each frame and stalled between).
                                 if self.net_late_self == Some(slot as usize) {
                                     let head = join_tick.saturating_sub(nf_net::session::JOIN_MARGIN_TICKS);
-                                    self.net_clock = std::time::Instant::now().checked_sub(std::time::Duration::from_secs_f64(head as f64 / 60.0));
+                                    self.net_clock = web_time::Instant::now().checked_sub(std::time::Duration::from_secs_f64(head as f64 / 60.0));
                                     self.net_pacer.reset();
                                 }
                             }
@@ -5804,7 +5804,7 @@ impl App {
                     // request latched and the host opened the page (the grab waits for this
                     // scope — the sim borrow).
                     let mut debrief_opened = false;
-                    let fp_t0 = std::time::Instant::now();
+                    let fp_t0 = web_time::Instant::now();
                     if let Some(sim) = self.scene.sim.as_mut() {
                         for _ in 0..n_ticks {
                             if self.noclip { sim.step(eye, look, self.trigger, self.aiming); continue; }
@@ -5832,7 +5832,7 @@ impl App {
                                     // stalled (240 stalls/s at 240 Hz) and NF_NET_RATE's
                                     // ticks / clock read 54/s while the joiner really ran 60.
                                     self.ticked = net_ran > 0;
-                                    self.net_clock = std::time::Instant::now().checked_sub(std::time::Duration::from_secs_f64(self.net_tick as f64 / 60.0));
+                                    self.net_clock = web_time::Instant::now().checked_sub(std::time::Duration::from_secs_f64(self.net_tick as f64 / 60.0));
                                     break;
                                 }
                                 net_ran += 1;
@@ -6699,7 +6699,7 @@ impl App {
                 let Some(g) = &mut self.gfx else { return };
                 if g.minimized {
                     // Keep the game ticking at a modest pace without drawing.
-                    std::thread::sleep(std::time::Duration::from_millis(16));
+                    nf_formats::host::sleep(std::time::Duration::from_millis(16));
                     g.window.request_redraw();
                     return;
                 }
@@ -6722,7 +6722,7 @@ impl App {
                 if pal_rebuilt {
                     // Culling applies to map geometry only — characters, doors, pickups and props are never room-culled; only the
                     // World draws take the room/portal cull (render()).
-                    let fp_pal = std::time::Instant::now();
+                    let fp_pal = web_time::Instant::now();
                     // perf-240: the tick before last's buffers are refilled (skin_palette_into overwrites
                     // them whole) instead of a fresh ~1 MB allocation every tick.
                     let (mut np, mut nc) = self.pal_prev.take().or_else(|| self.pal_spare.pop()).unwrap_or_default();
@@ -6782,7 +6782,7 @@ impl App {
                 let vis = g.renderer.cel_visibility(draw_cam.pos.to_array(), vp0, if portal { self.scene.sim.as_ref().map(|s| &s.world) } else { None }, door_closed.as_deref());
                 let interp = interp0;
                 let alpha = alpha0;
-                let fp_blend = std::time::Instant::now();
+                let fp_blend = web_time::Instant::now();
                 if let Some((pal, cols)) = &self.pal_cur {
                     // The holes in cels this frame does not draw (`View_DrawCelGlist` 0x1e6538
                     // draws a cel's hole nodes with the cel only): the entries hidden last frame
@@ -6964,7 +6964,7 @@ impl App {
                 g.renderer.sky_spin = self.scene.sim.as_ref().map_or(0.0, |s| s.drones.sky.spin());
                 g.renderer.destroy_wreck_draw = wreck_draw_centres(&self.scene);
                 g.renderer.destroy_tint = destroy_tints(&self.scene);
-                let fp_enc = std::time::Instant::now();
+                let fp_enc = web_time::Instant::now();
                 g.renderer.set_shards(&g.queue, &self.scene.shard_draws());
                 g.renderer.set_particles(&g.queue, &particles_for(&self.scene, &draw_cam));
                 g.renderer.set_reflection(&g.queue, self.scene.drive_reflection.as_ref().map(|m| &m.frame));
@@ -6992,7 +6992,7 @@ impl App {
                         let data = buf.get_mapped_range(..).map(|d| d.to_vec());
                         buf.unmap();
                         let Ok(data) = data else { return };
-                        std::thread::spawn(move || {
+                        nf_formats::host::spawn(move || {
                             let mut rgba = Vec::with_capacity((4 * w * h) as usize);
                             for y in 0..h as usize { rgba.extend_from_slice(&data[y * row as usize..][..4 * w as usize]); }
                             if bgra { for px in rgba.chunks_exact_mut(4) { px.swap(0, 2); } }
@@ -7004,7 +7004,7 @@ impl App {
                         });
                     });
                 }
-                let fp_sub = std::time::Instant::now();
+                let fp_sub = web_time::Instant::now();
                 frame_part(5, fp_sub - fp_enc);
                 frame_part(1, fp_sub - self.frame_start);
                 g.queue.submit([enc.finish()]);
@@ -7018,13 +7018,13 @@ impl App {
                     // overshoots by a scheduler tick, which held `--fps 240` at ~222 fps.
                     let margin = std::time::Duration::from_micros(1500);
                     let el = self.frame_start.elapsed();
-                    if el + margin < target { std::thread::sleep(target - el - margin); }
+                    if el + margin < target { nf_formats::host::sleep(target - el - margin); }
                     while self.frame_start.elapsed() < target { std::hint::spin_loop(); }
                 }
                 // `NF_FPSLOG=1`: one stderr line per second — frames, average and worst frame time.
                 if std::env::var_os("NF_FPSLOG").is_some() { fps_log(self.frame_start.elapsed()); }
                 self.fps_meter.frame();
-                self.frame_start = std::time::Instant::now();
+                self.frame_start = web_time::Instant::now();
                 g.window.request_redraw();
     }
 
@@ -7353,7 +7353,7 @@ impl App {
             grabbed: false,
             trigger: false,
             aiming: false,
-            last: std::time::Instant::now(),
+            last: web_time::Instant::now(),
             choice,
             anim_time: anim_time as f64,
             paused: false,
@@ -7408,7 +7408,7 @@ impl App {
             snow_buf: Vec::new(),
             fps_cap: None,
             fps_meter: FpsMeter::default(),
-            frame_start: std::time::Instant::now(),
+            frame_start: web_time::Instant::now(),
             panel: None,
             panel_level: 0,
             panel_ticks: 0,
@@ -7689,7 +7689,7 @@ impl ApplicationHandler for App {
                 // headless-app-harness: the frame logic (no winit/wgpu) then the draw half —
                 // the exact order the old inline body ran.
                 let dt = self.last.elapsed().as_secs_f32().min(0.1);
-                self.last = std::time::Instant::now();
+                self.last = web_time::Instant::now();
                 self.frame(dt);
                 // While a level loads, `frame` already drew and presented the loading screen
                 // (poll_async_load → draw_loading_screen) and returned early. The old inline body's
@@ -8706,7 +8706,7 @@ pub fn run() -> Result<()> {
         // [M GunImp_Create 0x131f20:52-63]) on the flag path.
         if let Some(g) = std::env::var("NF_NET_GUNS").ok().and_then(|v| v.parse::<u32>().ok()) { st.gun_emplacements = g; }
         if let Some(w) = std::env::var("NF_NET_WSET").ok().and_then(|v| v.parse::<u32>().ok()) { st.weapon_set = w; }
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
+        let nanos = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
         st.seed = nanos | 1;
         app.net_armed = Some(st);
         if let Err(e) = app.net_host(port) { eprintln!("[net] host failed: {e}"); }
@@ -9173,11 +9173,11 @@ mod headless_app_harness {
         /// movie clocks are wall-clock (`Job::elapsed_ticks`, `shown_for`), so their
         /// waits are real seconds; 4 ms a frame keeps the pump light.
         pub fn pump(&mut self, wall_secs: f32, mut pred: impl FnMut(&App) -> bool) -> bool {
-            let t0 = std::time::Instant::now();
+            let t0 = web_time::Instant::now();
             while t0.elapsed().as_secs_f32() < wall_secs {
                 self.frame(1.0 / 60.0);
                 if pred(&self.app) { return true; }
-                std::thread::sleep(std::time::Duration::from_millis(4));
+                nf_formats::host::sleep(std::time::Duration::from_millis(4));
             }
             false
         }
@@ -9221,7 +9221,7 @@ mod headless_app_harness {
         /// Press `k` every few frames until the front end satisfies `pred` — the input
         /// block may swallow a press right after a page change [M 0x21c3d8:70].
         fn key_until_page(&mut self, k: KeyCode, wall_secs: f32, mut pred: impl FnMut(&menu::FrontEnd) -> bool) -> bool {
-            let t0 = std::time::Instant::now();
+            let t0 = web_time::Instant::now();
             while t0.elapsed().as_secs_f32() < wall_secs {
                 self.key(k);
                 self.frames(6);
@@ -9541,14 +9541,14 @@ mod headless_app_harness {
         let client = mpnet::SessionProxy::connect(&format!("127.0.0.1:{port}")).expect("dial the host");
         h.app.net = Some(host.clone());
         // The handshake: HELLO → WELCOME → AgentJoined.
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let joined = loop {
             host.0.borrow_mut().poll();
             client.0.borrow_mut().poll();
             let evs = host.0.borrow_mut().take_app_events();
             if evs.iter().any(|e| matches!(e, mpnet::CoreEvent::AgentJoined { .. })) { break true; }
             if t0.elapsed().as_secs_f32() > 10.0 { break false; }
-            std::thread::sleep(std::time::Duration::from_millis(4));
+            nf_formats::host::sleep(std::time::Duration::from_millis(4));
         };
         assert!(joined, "the loopback client never joined the host");
         assert!(h.app.net.as_ref().is_some_and(|s| s.0.borrow().local_slot() == 0), "the host is slot 0");
@@ -9557,7 +9557,7 @@ mod headless_app_harness {
         // scene (the same Result<Scene, String> the level path returns).
         let iso2 = iso.clone();
         let job = async_load::Job::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(6));
+            nf_formats::host::sleep(std::time::Duration::from_secs(6));
             crate::load(&iso2, "07000005.bin", false)
                 .map(|sc| (sc, None))
                 .map_err(|e| e.to_string())
@@ -9566,13 +9566,13 @@ mod headless_app_harness {
 
         // The load's frames: each one polls the session through the async branch (the fix
         // under test). The client's poll is the peer's own app loop.
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let mut done = false;
         while t0.elapsed().as_secs_f32() < 25.0 {
             h.frame(1.0 / 60.0);
             client.0.borrow_mut().poll();
             if h.app.level_code == 0x0700_0005 && h.app.async_load.is_none() { done = true; break; }
-            std::thread::sleep(std::time::Duration::from_millis(4));
+            nf_formats::host::sleep(std::time::Duration::from_millis(4));
         }
         assert!(done, "the 6 s load never finished");
         // The peer survived on both sides: the session still adopted (a drop would have

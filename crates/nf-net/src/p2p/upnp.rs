@@ -4,7 +4,8 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs, UdpSocket};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 pub const SSDP_ADDR: &str = "239.255.255.250:1900";
 pub const DESCRIPTION: &str = "NightfirePort";

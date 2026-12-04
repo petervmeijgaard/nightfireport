@@ -3,7 +3,7 @@
 //! Usage: nf-lobbyd [bind address, default 0.0.0.0:27500]
 
 use std::net::UdpSocket;
-use std::time::Instant;
+use web_time::Instant;
 
 fn main() -> std::io::Result<()> {
     let bind = std::env::args().nth(1).unwrap_or_else(|| format!("0.0.0.0:{}", nf_net::directory::DEFAULT_PORT));

@@ -8198,7 +8198,7 @@ the next mission is unlocked.",
         // set / turrets / vehicles (seeded from it) were the same every match [S]. The host draws
         // it once and the settings carry it to every client.
         if self.mp_hosting {
-            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
+            let nanos = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(1);
             s.seed = nanos | 1;
             self.mp_match_settings = Some(s.clone());
         }
