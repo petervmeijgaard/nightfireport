@@ -18,6 +18,7 @@
 //! (nf-view-shot.png), E = use (doors), Esc = release mouse, Esc again = quit.
 
 pub mod gpu;
+pub mod fly;
 #[cfg(feature = "gamepad")]
 pub mod gamepad;
 pub mod dev;
