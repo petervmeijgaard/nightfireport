@@ -9,10 +9,41 @@
     html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px/1.4 sans-serif; }
     canvas { display: block; width: 100%; height: 100%; }
     #nf-status { position: fixed; left: 12px; bottom: 12px; margin: 0; }
+    #nf-disc {
+      position: fixed; top: 12px; left: 12px; right: 12px; max-width: 40rem;
+      max-height: calc(100% - 56px); overflow: auto; z-index: 1;
+      padding: 12px 14px; background: rgba(0, 0, 0, 0.72); border: 1px solid #456;
+    }
+    #nf-disc.nf-drop { outline: 2px solid #9cf; }
+    #nf-listing { white-space: pre-wrap; font: 12px/1.35 ui-monospace, monospace; margin: 8px 0 0; }
+    #nf-disc-error { color: #f99; }
+    button, label.nf-pick {
+      display: inline-block; margin: 0 8px 8px 0; padding: 4px 10px;
+      background: #234; color: #eee; border: 1px solid #567; cursor: pointer;
+    }
+    button:disabled, label.nf-pick:has(input:disabled) { opacity: 0.5; cursor: default; }
+    #nf-file { display: none; }
+    progress { width: 100%; height: 8px; }
+    p { margin: 0 0 8px; }
   </style>
 </head>
 <body>
   <canvas id="nf-canvas"></canvas>
+  <div id="nf-disc">
+    <p id="nf-disc-have">Checking for a saved disc…</p>
+    <p id="nf-disc-progress"></p>
+    <progress id="nf-disc-bar" max="100" value="0" hidden></progress>
+    <p>
+      <label id="nf-pick" class="nf-pick">Choose an ISO
+        <input id="nf-file" type="file" accept=".iso,.bin,.img">
+      </label>
+      <button id="nf-use" type="button" hidden>Use this disc</button>
+      <button id="nf-replace" type="button" hidden>Replace</button>
+    </p>
+    <p>Or drop an .iso on this page. The copy stays in this browser.</p>
+    <p id="nf-disc-error"></p>
+    <pre id="nf-listing"></pre>
+  </div>
   <p id="nf-status">starting</p>
   <script type="module" src="./shell.js"></script>
 </body>
