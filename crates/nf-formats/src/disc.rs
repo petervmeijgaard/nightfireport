@@ -101,6 +101,43 @@ pub fn files_bin_entries<R: Read + Seek>(iso: &IsoImage<R>) -> Result<(Vec<crate
     Ok((entries, bin))
 }
 
+/// `07000005` and `07000005.bin` are the same FILES.BIN name.
+pub fn files_bin_name(name: &str) -> String {
+    let t = name.trim();
+    if t.len() >= 4 && t[t.len() - 4..].eq_ignore_ascii_case(".bin") {
+        t.to_string()
+    } else {
+        format!("{t}.bin")
+    }
+}
+
+/// One FILES.BIN entry, read by the `FileList` index in ACTION.ELF.
+///
+/// The index file is read whole (it is the ELF, a few megabytes). The archive
+/// is read at its own offset and size. No other FILES.BIN entry is read.
+pub struct FilesBinNamed {
+    pub name: String,
+    pub bytes: Vec<u8>,
+    /// ACTION.ELF directory size. That file holds `FileList`.
+    pub index_bytes: u64,
+    pub entry_bytes: u64,
+    /// FILES.BIN's directory size. This read does not load the archive.
+    pub files_bin_bytes: u64,
+}
+
+pub fn read_files_bin_named<R: Read + Seek>(iso: &IsoImage<R>, name: &str) -> Result<FilesBinNamed> {
+    let want = files_bin_name(name);
+    let (entries, bin) = files_bin_entries(iso)?;
+    let index_bytes = iso.find("/ACTION.ELF").map(|e| e.size as u64).unwrap_or(0);
+    let files_bin_bytes = bin.size as u64;
+    let bin_lba = bin.lba;
+    let found = entries.iter().find(|e| e.name.eq_ignore_ascii_case(&want));
+    let Some(fe) = found else { return crate::iso9660::bad(format!("no {want} in FILES.BIN")); };
+    let (found_name, offset, entry_bytes) = (fe.name.clone(), fe.offset, fe.size as u64);
+    let bytes = iso.read_bytes(bin_lba as u64 * SECTOR_SIZE as u64 + offset as u64, entry_bytes)?;
+    Ok(FilesBinNamed { name: found_name, bytes, index_bytes, entry_bytes, files_bin_bytes })
+}
+
 /// `name \t offset \t size \t sha1` for every `FileList` entry (FILES.BIN contents hashed, never stored).
 pub fn files_bin_manifest<R: Read + Seek>(iso: &IsoImage<R>) -> Result<String> {
     let (entries, bin) = files_bin_entries(iso)?;
@@ -494,5 +531,143 @@ mod tests {
         assert_eq!(lines.len(), 5);
         assert_eq!(lines[1], "/DATA\t21\t2048\t-");
         assert_eq!(lines[3], format!("/SCUS_971.99\t23\t3000\t{}", hex(&crate::sha1::sha1(&elf))));
+    }
+
+    fn w16(d: &mut [u8], o: usize, v: u16) { d[o..o + 2].copy_from_slice(&v.to_le_bytes()); }
+    fn w32(d: &mut [u8], o: usize, v: u32) { d[o..o + 4].copy_from_slice(&v.to_le_bytes()); }
+
+    /// A MIPS ELF whose `FileList` symbol is `table`. No other payload.
+    fn filelist_elf(table: &[u8]) -> Vec<u8> {
+        let table_off = 0x80usize;
+        let sym_off = table_off + table.len();
+        let str_off = sym_off + 32;
+        let strtab = b"\0FileList\0";
+        let shstr_off = str_off + strtab.len();
+        let shstr = b"\0.data\0.symtab\0.strtab\0.shstrtab\0";
+        let shoff = shstr_off + shstr.len();
+        let mut d = vec![0u8; shoff + 5 * 40];
+        d[..4].copy_from_slice(b"\x7fELF");
+        d[4] = 1; d[5] = 1; d[6] = 1;
+        w16(&mut d, 16, 2); w16(&mut d, 18, 8);
+        w32(&mut d, 24, 0x100000); w32(&mut d, 28, 52); w32(&mut d, 32, shoff as u32);
+        w16(&mut d, 42, 32); w16(&mut d, 44, 1); w16(&mut d, 46, 40); w16(&mut d, 48, 5); w16(&mut d, 50, 4);
+        for (i, v) in [1u32, table_off as u32, 0x100000, 0x100000, table.len() as u32, table.len() as u32, 6, 4].iter().enumerate() {
+            w32(&mut d, 52 + i * 4, *v);
+        }
+        d[table_off..table_off + table.len()].copy_from_slice(table);
+        w32(&mut d, sym_off + 16, 1);
+        w32(&mut d, sym_off + 20, 0x100000);
+        w32(&mut d, sym_off + 24, table.len() as u32);
+        d[sym_off + 28] = 0x11;
+        w16(&mut d, sym_off + 30, 1);
+        d[str_off..str_off + strtab.len()].copy_from_slice(strtab);
+        d[shstr_off..shstr_off + shstr.len()].copy_from_slice(shstr);
+        let sh = |d: &mut [u8], i: usize, f: [u32; 10]| {
+            for (k, v) in f.iter().enumerate() {
+                let o = shoff + i * 40 + k * 4;
+                d[o..o + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        };
+        sh(&mut d, 1, [1, 1, 3, 0x100000, table_off as u32, table.len() as u32, 0, 0, 4, 0]);
+        sh(&mut d, 2, [7, 2, 0, 0, sym_off as u32, 32, 3, 1, 4, 16]);
+        sh(&mut d, 3, [15, 3, 0, 0, str_off as u32, strtab.len() as u32, 0, 0, 1, 0]);
+        sh(&mut d, 4, [23, 3, 0, 0, shstr_off as u32, shstr.len() as u32, 0, 0, 1, 0]);
+        d
+    }
+
+    fn list_entry(name: &str, offset: u32, size: u32) -> Vec<u8> {
+        let mut e = vec![0u8; 32];
+        e[..name.len()].copy_from_slice(name.as_bytes());
+        e[16..20].copy_from_slice(&offset.to_le_bytes());
+        e[20..24].copy_from_slice(&size.to_le_bytes());
+        e
+    }
+
+    fn both_endian32(b: &mut [u8], o: usize, v: u32) {
+        b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        b[o + 4..o + 8].copy_from_slice(&v.to_be_bytes());
+    }
+
+    fn dir_record(lba: u32, size: u32, dir: bool, name: &[u8]) -> Vec<u8> {
+        let len = (33 + name.len() + 1) & !1;
+        let mut r = vec![0u8; len];
+        r[0] = len as u8;
+        both_endian32(&mut r, 2, lba);
+        both_endian32(&mut r, 10, size);
+        r[25] = if dir { 2 } else { 0 };
+        r[32] = name.len() as u8;
+        r[33..33 + name.len()].copy_from_slice(name);
+        r
+    }
+
+    /// Reader that records every byte range `read` actually pulled.
+    struct Trace { inner: Cursor<Vec<u8>>, hits: Vec<(u64, u64)> }
+    impl std::io::Read for Trace {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let at = self.inner.position();
+            let n = self.inner.read(buf)?;
+            if n > 0 { self.hits.push((at, at + n as u64)); }
+            Ok(n)
+        }
+    }
+    impl std::io::Seek for Trace {
+        fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> { self.inner.seek(pos) }
+    }
+    fn overlaps(hits: &[(u64, u64)], start: u64, end: u64) -> bool {
+        hits.iter().any(|&(a, b)| a < end && b > start)
+    }
+
+    #[test]
+    fn read_one_files_bin_entry_leaves_the_rest() {
+        let table = [list_entry("07000005.bin", 0, 16), list_entry("HUGE.BIN", 2048, 8192)].concat();
+        let elf = filelist_elf(&table);
+        let mut files = vec![0u8; 10240];
+        files[..16].copy_from_slice(b"LEVEL-BYTES!!!!!");
+        files[2048..].fill(0xEE);
+        let elf_lba = 30u64;
+        let bin_lba = 40u64;
+        let total = 48usize;
+        let mut img = vec![0u8; total * SECTOR_SIZE];
+        let pvd = &mut img[16 * SECTOR_SIZE..17 * SECTOR_SIZE];
+        pvd[0] = 1;
+        pvd[1..6].copy_from_slice(b"CD001");
+        pvd[6] = 1;
+        both_endian32(pvd, 80, total as u32);
+        pvd[128..130].copy_from_slice(&(SECTOR_SIZE as u16).to_le_bytes());
+        let root = dir_record(20, SECTOR_SIZE as u32, true, &[0]);
+        pvd[156..156 + root.len()].copy_from_slice(&root);
+        let mut root_dir = Vec::new();
+        root_dir.extend(dir_record(20, SECTOR_SIZE as u32, true, &[0]));
+        root_dir.extend(dir_record(20, SECTOR_SIZE as u32, true, &[1]));
+        root_dir.extend(dir_record(elf_lba as u32, elf.len() as u32, false, b"ACTION.ELF;1"));
+        root_dir.extend(dir_record(bin_lba as u32, files.len() as u32, false, b"FILES.BIN;1"));
+        img[20 * SECTOR_SIZE..20 * SECTOR_SIZE + root_dir.len()].copy_from_slice(&root_dir);
+        img[elf_lba as usize * SECTOR_SIZE..elf_lba as usize * SECTOR_SIZE + elf.len()].copy_from_slice(&elf);
+        img[bin_lba as usize * SECTOR_SIZE..bin_lba as usize * SECTOR_SIZE + files.len()].copy_from_slice(&files);
+
+        let huge_at = bin_lba * SECTOR_SIZE as u64 + 2048;
+        let mut trace = Trace { inner: Cursor::new(img), hits: Vec::new() };
+        {
+            let iso = IsoImage::new(&mut trace).unwrap();
+            let got = read_files_bin_named(&iso, "07000005").unwrap();
+            assert_eq!(got.name, "07000005.bin");
+            assert_eq!(got.bytes, b"LEVEL-BYTES!!!!!");
+            assert_eq!(got.entry_bytes, 16);
+            assert_eq!(got.files_bin_bytes, 10240);
+            assert_eq!(got.index_bytes, elf.len() as u64);
+            assert!(got.entry_bytes < got.files_bin_bytes);
+            // Sister: the entry is not the whole archive, and a missing name is not this entry.
+            assert_ne!(got.entry_bytes, got.files_bin_bytes);
+            assert!(read_files_bin_named(&iso, "nope").is_err());
+        }
+        assert!(!overlaps(&trace.hits, huge_at, huge_at + 8192), "HUGE.BIN was read");
+        {
+            let iso = IsoImage::new(&mut trace).unwrap();
+            let huge = read_files_bin_named(&iso, "HUGE.BIN").unwrap();
+            assert_eq!(huge.entry_bytes, 8192);
+            assert!(huge.bytes.iter().all(|&b| b == 0xEE));
+        }
+        // Sister: the same tracer does see a range when that entry is the one requested.
+        assert!(overlaps(&trace.hits, huge_at, huge_at + 8192));
     }
 }
