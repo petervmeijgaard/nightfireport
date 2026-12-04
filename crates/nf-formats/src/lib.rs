@@ -47,6 +47,7 @@ pub mod mpeg2;
 pub mod pss;
 pub mod refpack;
 pub mod rendertun;
+pub mod rows;
 pub mod sfn;
 pub mod sfx;
 pub mod soundbank;
