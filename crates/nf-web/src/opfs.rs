@@ -72,6 +72,13 @@ fn byte_count(read: f64, cap: usize) -> io::Result<usize> {
     Ok(read)
 }
 
+impl Drop for OpfsFile {
+    fn drop(&mut self) {
+        // One sync handle locks the file. Closing here lets Replace take it.
+        let _ = self.handle.close();
+    }
+}
+
 impl Read for OpfsFile {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() || self.pos >= self.len {

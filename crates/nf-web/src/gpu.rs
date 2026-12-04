@@ -86,20 +86,20 @@ fn next_frame() -> impl std::future::Future<Output = ()> {
     }
 }
 
-struct Gpu {
-    surface: wgpu::Surface<'static>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    backend: String,
+pub(crate) struct Gpu {
+    pub(crate) surface: wgpu::Surface<'static>,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
+    pub(crate) config: wgpu::SurfaceConfiguration,
+    pub(crate) backend: String,
 }
 
-enum CanvasKind {
+pub(crate) enum CanvasKind {
     Html(HtmlCanvasElement),
     Offscreen(OffscreenCanvas),
 }
 
-fn kind_of(canvas: JsValue) -> Result<CanvasKind, JsValue> {
+pub(crate) fn kind_of(canvas: JsValue) -> Result<CanvasKind, JsValue> {
     if let Ok(c) = canvas.clone().dyn_into::<OffscreenCanvas>() {
         return Ok(CanvasKind::Offscreen(c));
     }
@@ -120,7 +120,7 @@ fn canvas_size(kind: &CanvasKind) -> (u32, u32) {
 }
 
 impl Gpu {
-    async fn open(kind: CanvasKind, backend_name: &str) -> Result<Self, JsValue> {
+    pub(crate) async fn open(kind: CanvasKind, backend_name: &str) -> Result<Self, JsValue> {
         let (width, height) = canvas_size(&kind);
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = backends_for(backend_name);
@@ -166,7 +166,7 @@ impl Gpu {
         })
     }
 
-    fn frame(&self) -> bool {
+    pub(crate) fn frame(&self) -> bool {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,

@@ -15,6 +15,10 @@ jobs:
           targets: wasm32-unknown-unknown
       - name: Browser shell tests
         run: node --test web/tests/*.test.js
+      - name: Disc read and row stride
+        run: |
+          cargo test -p nf-formats --lib read_one_files_bin_entry_leaves_the_rest
+          cargo test -p nf-formats --lib short_rows_grow_to_256
       - name: nf-web unit tests
         run: cargo test -p nf-web
       - name: Build the browser crate

@@ -1,7 +1,8 @@
 # Web port
 
-A browser build of the clear-color shell, plus a disc image the user imports into
-origin-private storage. No simulation, and no game bytes in the repo.
+A browser build of the clear-color shell, a disc image the user imports into
+origin-private storage, and one on-foot level drawn from that disc with a
+free-fly camera. No simulation, and no game bytes in the repo.
 `nf-web` is not a default workspace member, so a normal `cargo build` still produces
 the native app and not the browser crate. The one edit outside that crate is the
 launcher's `ControlFlow::WaitUntil` clock, which winit types as `web_time::Instant`
@@ -33,9 +34,18 @@ Open `http://127.0.0.1:8080/`. The server sends the COOP/COEP headers itself.
 `web/sw.js` sends the same headers, so a static host that cannot set them still
 becomes cross-origin isolated after one reload.
 
-What you should see is a full-window clear, RGB 32, 64, 96, and a panel that
-imports a disc image. After the copy, the panel lists the ISO 9660 root and the
-text of `SYSTEM.CNF`.
+What you should see first is a full-window clear, RGB 32, 64, 96, and a panel
+that imports a disc image. After the copy, the panel lists the ISO 9660 root
+and the text of `SYSTEM.CNF`.
+
+Load level then draws one on-foot archive on that same canvas. The default is
+`07000005` (The Exchange, part 1, the castle approach): it is the port's test
+level (`docs/systems/levels.md`), the archive is 10,602,496 bytes, and the
+static world is 160,328 vertices. Later story levels are in the same list.
+Driving archives are not. Click the view to capture the mouse. WASD flies,
+Space and Ctrl move up and down, Shift is faster. The eye starts at the
+level's Player1 placement. Guards, weapons, and other skinned actors are not
+drawn. WebGL2 keeps the clear and the panel says the level needs WebGPU.
 
 | URL | What it does |
 |---|---|
@@ -107,8 +117,18 @@ every browser (*sourced:* <https://developer.mozilla.org/en-US/docs/Web/API/File
 it to `nf_formats::iso9660::IsoImage::new`, the reader a native `IsoImage::open`
 uses. The page lists the root directory and the bytes of `/SYSTEM.CNF`, and
 parses the `BOOT2` line. Opening an image reads directory records plus that one
-small file, not the rest of the disc. The handle is closed afterwards, so Replace
+small file, not the rest of the disc. The listing closes the handle, so Replace
 can take the lock. One tab at a time while a handle or a writable is open.
+
+Load level opens the handle again and keeps it for the session. It reads
+`ACTION.ELF` (the `FileList` index, about 2.3 MB on this disc) and the one
+named FILES.BIN entry (`nf_formats::disc::read_files_bin_named`). The rest of
+FILES.BIN, 764,086,272 bytes, is not read. The archive is parsed with
+`Level::parse` and built with `Scene::build` at `cels_only`, with no skeletons
+and no drone context, so skinned actors are skipped. The scene's CPU copies
+are dropped after the GPU upload. Replace closes the handle before the next
+copy. `?present=readback` and `?present=direct` still only clear: the level
+is the worker canvas.
 
 `read` / `write` / `getSize` have to return numbers. A Promise is refused: a
 synchronous `Read` cannot wait on it. Safari 15.2's first OPFS did that
@@ -129,12 +149,12 @@ worker, because that is the only place the sync handle exists.
 
 | Crate | wasm32-unknown-unknown | Notes |
 |---|---|---|
-| `nf-web` | builds | The canvas shell and the OPFS disc read. Not a default member. |
+| `nf-web` | builds | The canvas shell, the OPFS disc read, and the static level view. Not a default member. On wasm it links `nf-view`'s renderer. |
 | `nf-formats` | checks | Pure readers. `IsoImage::new` takes `Read + Seek`. `IsoImage::open` uses `std::fs`. |
 | `nf-game` | checks | The sim. No `thread::spawn`. Save/load helpers call `std::fs` (`profile.rs`, `progress.rs`). |
 | `nf-audio` | checks | cpal 0.18's wasm host is WebAudio. `std::thread::spawn` in the null mixer and in `sfx.rs` predecode compiles and panics when called on this target. |
 | `nf-net` | checks | `std::net::UdpSocket` compiles. The calls fail at runtime; there is no UDP in the browser. |
-| `nf-view` | checks | winit's wasm backend typechecks. Two `WaitUntil` calls in the launcher use `web_time::Instant` on wasm only. The page does not run this loop. |
+| `nf-view` | checks, and the wasm `nf-web` build links it | winit's wasm backend typechecks. The page does not run that loop. It calls `fly::load_archive` and `Renderer`. |
 | `nf-extract` | checks | The disc CLI. It still expects a filesystem path. |
 | `nf-android` | not a default member | JNI. Unrelated to the browser. |
 
@@ -150,12 +170,12 @@ native shell or a protocol that has no browser equivalent.
 
 | Area | Where it stands | Browser approach | Effort |
 |---|---|---|---|
-| Window and frame loop (`nf-view`, winit) | The crate typechecks, including winit's wasm backend. The playable loop is still that winit app (input, surface, sim tick, present). The page runs `nf-web` instead. | Keep the worker + `requestAnimationFrame` loop. Move `nf-view`'s renderer onto the device `nf-web` already creates. Input is `KeyboardEvent` / `MouseEvent` / `Gamepad`, posted into the worker. | Large |
-| Disc image | Import and `IsoImage::new` over the OPFS file are in. Level load is not: nothing calls `nf-game` yet, and the sync handle is closed after the listing. | Keep the handle open in the canvas worker and call the existing level load. Optional later: HTTP range reads of a file the user hosts, the way Halo streams maps. | Medium for the level; the import is done |
+| Window and frame loop (`nf-view`, winit) | The level view does not run the winit loop. The worker's `requestAnimationFrame` calls `Renderer::render` on the device `nf-web` creates. Keyboard and mouse are posted in from the page. The sim does not tick. | A playable loop would tick `nf-game` from that same callback. | The fly view is in; gameplay input is the next step |
+| Disc image | Import, `IsoImage::new`, and one archive read are in. The level path keeps the sync handle open and reads that archive only. | Optional later: HTTP range reads of a file the user hosts, the way Halo streams maps. | The static level is in; streaming a hosted image is later |
 | Saves and settings | `Profile::save_to_dir` / `load_file` and `Progress::save_to_file` use `std::fs`. | OPFS files next to the disc. The bytes (`encode` / `encode_save`) stay as they are. | Small |
 | Audio | The mixer is software and already sits behind cpal. cpal's wasm backend is WebAudio, and it typechecks. The null-mixer thread and the predecode thread panic if reached. | Construct the cpal host from the page (a user gesture is required to start audio). Replace the two `thread::spawn`s with a one-shot task or, if the predecode must stay parallel, wasm threads. Halo's separate `audio-worklet.js` is the model if cpal's host is not enough. | Medium |
 | Threads | Not enabled. `nf-game` does not spawn any. `nf-view` and `nf-audio` do (`async_load`, the launcher, the mixer). | `wasm32-unknown-unknown` with `+atomics,+bulk-memory` and a shared-memory wasm-bindgen build. The page must be cross-origin isolated; `web/sw.js` already sends `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, and `Cross-Origin-Resource-Policy: same-origin`. wgpu is built here with `fragile-send-sync-non-atomic-wasm`, which must be dropped once real threads exist. | Medium, and only for the call sites that spawn |
-| Timers | The native loop is winit's redraw. `nf-game` uses `Instant` in `prof.rs` for optional timing, not for the sim. | `requestAnimationFrame` for draws (in place). Keep the sim at a fixed 60 Hz inside that callback; do not tie the tick rate to the display rate. | Small, once a level is on the worker |
+| Timers | The fly view draws from the worker's `requestAnimationFrame`. `nf-game` uses `Instant` in `prof.rs` for optional timing, not for the sim. | Keep a future sim at a fixed 60 Hz inside that callback; do not tie the tick rate to the display rate. | Small |
 | Gamepad | `gilrs`, optional, native backends. | The Gamepad API. The mapping tables in `nf-game` stay. | Small |
 | Net (`nf-net`) | UDP, UPnP, NAT-PMP, and the lobby socket compile and do nothing useful in a browser. Not needed for one local level. | Out of scope for the first level. Later: WebRTC data channels or a websocket relay, with the lockstep session (`session.rs`) kept and `net.rs` replaced. | Large |
 | Movies | PCM is played through cpal from `nf-view`. | The same WebAudio output as gameplay audio. The decoder stays in `nf-formats`. | Medium, after audio |
@@ -166,15 +186,65 @@ native shell or a protocol that has no browser equivalent.
 That is typechecking, not a playable browser build: filesystem, UDP, and
 `thread::spawn` still fail when called, and the winit loop is not the page.
 
-## Next step toward one on-foot level
+## Level view
 
-The disc is in OPFS and `IsoImage::new` can read it from the canvas worker.
+`07000005` is the default because the native viewer is exercised on it and the
+archive is one of the smaller story levels that still has a full static world.
+`Scene::build` is the same static-cel path as the viewer without `--all`.
+Skinned meshes need skeletons; this load passes none, so those actors are
+skipped instead of drawing in a bind pose.
 
-1. Keep the sync access handle open for the session (the listing closes it so a
-   replace can take the lock). Load one on-foot level through the existing
-   `nf-game` / `nf-view` scene path: `find` and `read_file`, including `FILES.BIN`.
-   Draw with the wgpu device this crate already has. WebGL2 first if the WebGPU
-   canvas probe still fails; the readback path is the check that a WebGPU device
-   can clear.
-2. Fixed 60 Hz tick inside `requestAnimationFrame`. Keyboard into the sim's existing
-   actions. Leave audio, threads, and net until the level is on screen.
+The draw is `nf_view::gpu::Renderer` on the worker's `OffscreenCanvas`. WebGPU
+is required. The shader keeps the frame uniforms, the skin palette, and the
+morph weights in storage buffers, and WebGL2 has no storage buffers. A second
+shader that packs those into uniforms was not written. Texture uploads on wasm
+pad each row out to 256 bytes (`pad_rows_256`); the texels are unchanged, and
+the native upload stays packed. RGBA8 and `Depth32Float` are the formats the
+renderer already uses. Vertex and storage sizes are checked against the
+device limits before the upload.
+
+A debug wasm of this crate is about 120 MB and a release wasm is about 7 MB
+(*measured* here, rustc 1.100, no wasm-opt). The size is the renderer and the
+scene builder, linked in. `./web/build.sh --release` is the build to open.
+CI compiles the debug build.
+
+The panel prints the entry size against the FILES.BIN size, the ACTION.ELF
+size, the read / scene / GPU times, and the retained vertex and texture
+bytes. Chrome also appends `js heap` when `performance.memory` exists.
+
+What this environment could check without a disc: the wasm crate builds, the
+fly-camera step matches the viewer's speeds, a synthetic image reads one
+FILES.BIN entry and does not read the other, and a short texture row pads to
+256. There is no ISO here, so the castle pixels were not compared to the
+native viewer. A headless WebGPU canvas on this machine has also stayed
+blank even when a texture readback is the right colour (see the clear-color
+notes above). `?backend=webgpu` skips the 8×8 probe if that probe sends a
+real Chrome to WebGL2.
+
+## Manual test
+
+macOS, Chrome. wasm-bindgen-cli 0.2.129, the `wasm-bindgen` version in
+`Cargo.lock`.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.129
+./web/build.sh --release
+python3 web/serve.py 8080
+```
+
+Open `http://127.0.0.1:8080/` (not a LAN address: OPFS needs a secure
+context, and `serve.py` binds `127.0.0.1`). Import the NTSC-U disc if it is
+not already stored. Choose `07000005` and Load level. The panel should report
+an entry of 10,602,496 bytes out of FILES.BIN's 764,086,272, then the castle
+approach. Click the canvas and fly. `?level=07000009` pre-selects Night Shift.
+`?backend=webgl` should keep the blue clear and explain that the level needs
+WebGPU. Replace still has to work after a level, because the handle is closed
+first.
+
+## Next step
+
+Bond on foot: collision and the existing player input, ticked at a fixed 60 Hz
+inside the same `requestAnimationFrame`, still without audio or net. The
+static draw and the OPFS reader stay. The sim is `nf-game`; the page would
+post the same key bits into the actions the native viewer already maps.

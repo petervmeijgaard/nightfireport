@@ -3,6 +3,7 @@
 // back to this canvas. A disc image is copied into OPFS and read from the worker.
 
 import { chooseBackend, isolationAction, presentMode, presenter } from './boot.js';
+import { LEVELS, WEBGPU_REQUIRED, levelFromSearch } from './levels.js';
 import {
   CHUNK_BYTES,
   DISC_FILE,
@@ -26,6 +27,8 @@ const fileInput = document.getElementById('nf-file');
 const pickLabel = document.getElementById('nf-pick');
 const useBtn = document.getElementById('nf-use');
 const replaceBtn = document.getElementById('nf-replace');
+const levelSelect = document.getElementById('nf-level');
+const loadBtn = document.getElementById('nf-load');
 const have = document.getElementById('nf-disc-have');
 const progressEl = document.getElementById('nf-disc-progress');
 const bar = document.getElementById('nf-disc-bar');
@@ -34,6 +37,27 @@ const errEl = document.getElementById('nf-disc-error');
 
 let worker;
 let busy = false;
+let backendName = '';
+let flyKeys = 0;
+let flyDx = 0;
+let flyDy = 0;
+let flyQueued = false;
+
+const KEY_BITS = {
+  KeyW: 1,
+  ArrowUp: 1,
+  KeyA: 2,
+  ArrowLeft: 2,
+  KeyS: 4,
+  ArrowDown: 4,
+  KeyD: 8,
+  ArrowRight: 8,
+  Space: 16,
+  ControlLeft: 32,
+  ControlRight: 32,
+  ShiftLeft: 64,
+  ShiftRight: 64,
+};
 
 function note(text) {
   status.textContent = text;
@@ -51,6 +75,96 @@ function sizeCanvas() {
   const ratio = window.devicePixelRatio || 1;
   canvas.width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
   canvas.height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
+}
+
+function fillLevels() {
+  const chosen = levelFromSearch(location.search);
+  for (const [code, label] of LEVELS) {
+    const opt = document.createElement('option');
+    opt.value = code;
+    opt.textContent = `${code} ${label}`;
+    if (code === chosen) opt.selected = true;
+    levelSelect.append(opt);
+  }
+}
+
+function levelReady(on) {
+  loadBtn.hidden = !on;
+  if (on && backendName === 'webgl') {
+    loadBtn.disabled = true;
+    errEl.textContent = WEBGPU_REQUIRED;
+  }
+}
+
+function postFly() {
+  if (!worker || flyQueued) return;
+  flyQueued = true;
+  requestAnimationFrame(() => {
+    flyQueued = false;
+    if (!worker) return;
+    worker.postMessage({ op: 'input', keys: flyKeys, dx: flyDx, dy: flyDy });
+    flyDx = 0;
+    flyDy = 0;
+  });
+}
+
+function typingTarget(event) {
+  const tag = event.target && event.target.tagName;
+  return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+}
+
+function bindFly() {
+  window.addEventListener('keydown', (event) => {
+    if (typingTarget(event)) return;
+    const bit = KEY_BITS[event.code];
+    if (!bit) return;
+    event.preventDefault();
+    flyKeys |= bit;
+    postFly();
+  });
+  window.addEventListener('keyup', (event) => {
+    const bit = KEY_BITS[event.code];
+    if (!bit) return;
+    flyKeys &= ~bit;
+    postFly();
+  });
+  window.addEventListener('blur', () => {
+    flyKeys = 0;
+    postFly();
+  });
+  canvas.addEventListener('click', () => {
+    if (canvas.requestPointerLock) canvas.requestPointerLock();
+  });
+  document.addEventListener('mousemove', (event) => {
+    if (document.pointerLockElement !== canvas) return;
+    flyDx += event.movementX;
+    flyDy += event.movementY;
+    postFly();
+  });
+  window.addEventListener('resize', () => {
+    const ratio = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.floor(canvas.clientWidth * ratio));
+    const height = Math.max(1, Math.floor(canvas.clientHeight * ratio));
+    if (worker) worker.postMessage({ op: 'resize', width, height });
+  });
+  loadBtn.addEventListener('click', () => {
+    if (busy || !worker) return;
+    if (backendName === 'webgl') {
+      errEl.textContent = WEBGPU_REQUIRED;
+      return;
+    }
+    const which = presentMode(location.search);
+    if (which === 'readback' || which === 'direct') {
+      errEl.textContent = 'The level draws on the worker canvas. Open the page without ?present=.';
+      return;
+    }
+    setBusy(true);
+    errEl.textContent = '';
+    listing.textContent = '';
+    progressEl.textContent = `Loading ${levelSelect.value}…`;
+    discState('loading');
+    worker.postMessage({ op: 'load-level', level: levelSelect.value });
+  });
 }
 
 function waitForController() {
@@ -140,6 +254,8 @@ function setBusy(on) {
   fileInput.disabled = on;
   useBtn.disabled = on;
   replaceBtn.disabled = on;
+  levelSelect.disabled = on;
+  loadBtn.disabled = on || backendName === 'webgl';
 }
 
 function showProgress(written, total) {
@@ -156,6 +272,7 @@ function showStored(stored, keepError) {
     useBtn.hidden = true;
     replaceBtn.hidden = true;
     pickLabel.hidden = false;
+    levelReady(false);
     if (!keepError) discState('pick');
     return;
   }
@@ -164,6 +281,7 @@ function showStored(stored, keepError) {
     useBtn.hidden = true;
     replaceBtn.hidden = false;
     pickLabel.hidden = true;
+    levelReady(false);
     if (!keepError) discState('incomplete');
     return;
   }
@@ -171,6 +289,7 @@ function showStored(stored, keepError) {
   useBtn.hidden = false;
   replaceBtn.hidden = false;
   pickLabel.hidden = true;
+  levelReady(true);
   if (!keepError) discState('reuse');
 }
 
@@ -279,9 +398,36 @@ async function importFile(file) {
 
 function onWorkerMessage(event) {
   const data = event.data || {};
-  if (data.status) note(data.status);
+  if (data.ready && data.status) {
+    backendName = (data.status.split(' ').pop() || '').trim();
+    if (backendName === 'webgl') {
+      loadBtn.disabled = true;
+      errEl.textContent = WEBGPU_REQUIRED;
+    }
+  }
+  if (data.status && !data.loading) note(data.status);
   if (data.op === 'progress') {
     showProgress(data.written, data.total);
+    return;
+  }
+  if (data.op === 'load-level') {
+    if (data.loading) {
+      progressEl.textContent = data.status || 'Loading…';
+      return;
+    }
+    setBusy(false);
+    bar.hidden = true;
+    progressEl.textContent = '';
+    if (data.ok === false) {
+      errEl.textContent = data.error || 'The level did not load.';
+      return;
+    }
+    errEl.textContent = '';
+    listing.textContent = data.report || '';
+    have.textContent = 'Level loaded. Click the view, then WASD and the mouse.';
+    useBtn.hidden = true;
+    loadBtn.hidden = false;
+    discState('level');
     return;
   }
   if (data.ok === false) {
@@ -298,6 +444,7 @@ function onWorkerMessage(event) {
     useBtn.hidden = true;
     replaceBtn.hidden = false;
     pickLabel.hidden = true;
+    levelReady(true);
     discState('open');
   }
 }
@@ -317,7 +464,10 @@ function bindDisc() {
     discState('reading');
     worker.postMessage({ op: 'inspect' });
   });
-  replaceBtn.addEventListener('click', () => fileInput.click());
+  replaceBtn.addEventListener('click', () => {
+    if (worker) worker.postMessage({ op: 'close-disc' });
+    fileInput.click();
+  });
 
   let depth = 0;
   window.addEventListener('dragenter', (event) => {
@@ -363,6 +513,8 @@ async function boot() {
     errEl.textContent = event.message || 'The disc worker failed to load. Build the wasm first (docs/web-port.md).';
     discState('error');
   };
+  fillLevels();
+  bindFly();
   bindDisc();
   refreshStored().catch((error) => {
     errEl.textContent = explain(error);
