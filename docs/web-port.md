@@ -1,6 +1,7 @@
 # Web port
 
-A browser build of the clear-color shell. No disc, no simulation, no game bytes.
+A browser build of the clear-color shell, plus a disc image the user imports into
+origin-private storage. No simulation, and no game bytes in the repo.
 `nf-web` is not a default workspace member, so a normal `cargo build` still produces
 the native app and not the browser crate. The one edit outside that crate is the
 launcher's `ControlFlow::WaitUntil` clock, which winit types as `web_time::Instant`
@@ -32,7 +33,9 @@ Open `http://127.0.0.1:8080/`. The server sends the COOP/COEP headers itself.
 `web/sw.js` sends the same headers, so a static host that cannot set them still
 becomes cross-origin isolated after one reload.
 
-What you should see is a full-window clear, RGB 32, 64, 96.
+What you should see is a full-window clear, RGB 32, 64, 96, and a panel that
+imports a disc image. After the copy, the panel lists the ISO 9660 root and the
+text of `SYSTEM.CNF`.
 
 | URL | What it does |
 |---|---|
@@ -65,20 +68,68 @@ Ours should prefer WebGPU: it is the same API as the native wgpu renderer, and
 WebGL2 is the fallback for browsers and for this headless capture.
 
 The frame loop runs in a worker on an `OffscreenCanvas` (`SurfaceTarget::OffscreenCanvas`).
-That matches Halo's worker presenter and keeps the page thread free for the future
-ISO import. `?present=readback` matches Halo's pixel presenter (`?present=readback`
-there copies a bottom-up WebGL buffer). Ours copies an `Rgba8Unorm` texture,
-256-byte row padding stripped by `unpad_rows`, and draws top-down `ImageData`.
+That matches Halo's worker presenter. The page thread copies the disc (the worker
+does the copy only when `createWritable` is missing) and the same worker reads it
+back through a sync access handle. `?present=readback` matches Halo's pixel
+presenter (`?present=readback` there copies a bottom-up WebGL buffer). Ours copies
+an `Rgba8Unorm` texture, 256-byte row padding stripped by `unpad_rows`, and draws
+top-down `ImageData`.
 
 Rendering from the worker does not need threads or SharedArrayBuffer. The service
 worker still sets the isolation headers now, so turning threads on later does not
 require a hosting change.
 
+## Disc import
+
+The panel takes a file (`<input type="file">`, or a drop anywhere on the page).
+The bytes are copied into OPFS as `nightfire.iso` in 8 MiB chunks. The image is
+never held in one array. `nightfire.json` is written only after that copy
+finishes, and it records the original name and size, not the disc. A later visit
+offers that file when the stored size matches. A mismatch is an unfinished copy
+and is not opened.
+
+Two write paths:
+
+- `FileSystemFileHandle.createWritable`, on the page thread, when the browser has
+  it. The writable swaps the file in on `close`, so a failed copy leaves the
+  previous import. Chrome and Firefox have had it for years. Safari gained it in
+  Safari 26 (*sourced:* <https://progressivewebapps.com/caching/opfs/>).
+- Otherwise the `File` is posted to the worker and written with
+  `FileSystemSyncAccessHandle.write`, to `nightfire.iso.incoming`, then moved
+  over `nightfire.iso`. That is the path on Safari 15.2 through 18, which have
+  OPFS and no `createWritable` (*sourced:* the same page). `?write=sync` forces
+  it, including in Chrome, so the fallback can be checked without Safari.
+
+Reads stay in the worker. `createSyncAccessHandle` is dedicated-worker only in
+every browser (*sourced:* <https://developer.mozilla.org/en-US/docs/Web/API/FileSystemFileHandle/createSyncAccessHandle>,
+<https://webkit.org/blog/12257/the-file-system-access-api-with-origin-private-file-system/>).
+`nf-web` implements `Read + Seek` on that handle (`read` with `{ at }`) and passes
+it to `nf_formats::iso9660::IsoImage::new`, the reader a native `IsoImage::open`
+uses. The page lists the root directory and the bytes of `/SYSTEM.CNF`, and
+parses the `BOOT2` line. Opening an image reads directory records plus that one
+small file, not the rest of the disc. The handle is closed afterwards, so Replace
+can take the lock. One tab at a time while a handle or a writable is open.
+
+`read` / `write` / `getSize` have to return numbers. A Promise is refused: a
+synchronous `Read` cannot wait on it. Safari 15.2's first OPFS did that
+(*sourced:* <https://github.com/mdn/browser-compat-data/issues/18512>; the WebKit
+post above describes the methods as synchronous, which is what current Safari,
+Chrome, and Firefox do). This port was not run on Safari. *Measured* in headless
+Chrome 157: the `createWritable` copy and `?write=sync` both import a synthetic
+image, list its root, and parse `SYSTEM.CNF`. A reload offers the saved file, and
+the clear still reports `worker webgl`.
+
+OPFS is private to the origin. `web/serve.py` binds `127.0.0.1`, a secure context.
+A page opened from a LAN address is not, and `getDirectory` fails there. Nothing
+from the disc is uploaded. `*.iso` stays gitignored. `?present=readback` and
+`?present=direct` still draw on the main thread; the disc read stays in the
+worker, because that is the only place the sync handle exists.
+
 ## What compiles
 
 | Crate | wasm32-unknown-unknown | Notes |
 |---|---|---|
-| `nf-web` | builds | The canvas shell. Not a default member. |
+| `nf-web` | builds | The canvas shell and the OPFS disc read. Not a default member. |
 | `nf-formats` | checks | Pure readers. `IsoImage::new` takes `Read + Seek`. `IsoImage::open` uses `std::fs`. |
 | `nf-game` | checks | The sim. No `thread::spawn`. Save/load helpers call `std::fs` (`profile.rs`, `progress.rs`). |
 | `nf-audio` | checks | cpal 0.18's wasm host is WebAudio. `std::thread::spawn` in the null mixer and in `sfx.rs` predecode compiles and panics when called on this target. |
@@ -97,10 +148,10 @@ Effort is how much of the port has to change, not a schedule. Small: a seam in o
 crate. Medium: a new browser I/O path around code that already exists. Large: the
 native shell or a protocol that has no browser equivalent.
 
-| Area | Why it is not in this build | Browser approach | Effort |
+| Area | Where it stands | Browser approach | Effort |
 |---|---|---|---|
 | Window and frame loop (`nf-view`, winit) | The crate typechecks, including winit's wasm backend. The playable loop is still that winit app (input, surface, sim tick, present). The page runs `nf-web` instead. | Keep the worker + `requestAnimationFrame` loop. Move `nf-view`'s renderer onto the device `nf-web` already creates. Input is `KeyboardEvent` / `MouseEvent` / `Gamepad`, posted into the worker. | Large |
-| Disc image | `IsoImage::open` and the CLI read a filesystem path. The file is about 2.4 GB and must not be committed. | Same shape as Halo's ISO import, with our reader instead of extract-xiso (that tool is Xbox). `<input type="file">` or the File System Access API, copy into OPFS (private origin storage), then `IsoImage::new` over a `Read + Seek` wrapper on the OPFS file. Optional later: HTTP range reads of a file the user hosts, the way Halo streams maps. | Medium |
+| Disc image | Import and `IsoImage::new` over the OPFS file are in. Level load is not: nothing calls `nf-game` yet, and the sync handle is closed after the listing. | Keep the handle open in the canvas worker and call the existing level load. Optional later: HTTP range reads of a file the user hosts, the way Halo streams maps. | Medium for the level; the import is done |
 | Saves and settings | `Profile::save_to_dir` / `load_file` and `Progress::save_to_file` use `std::fs`. | OPFS files next to the disc. The bytes (`encode` / `encode_save`) stay as they are. | Small |
 | Audio | The mixer is software and already sits behind cpal. cpal's wasm backend is WebAudio, and it typechecks. The null-mixer thread and the predecode thread panic if reached. | Construct the cpal host from the page (a user gesture is required to start audio). Replace the two `thread::spawn`s with a one-shot task or, if the predecode must stay parallel, wasm threads. Halo's separate `audio-worklet.js` is the model if cpal's host is not enough. | Medium |
 | Threads | Not enabled. `nf-game` does not spawn any. `nf-view` and `nf-audio` do (`async_load`, the launcher, the mixer). | `wasm32-unknown-unknown` with `+atomics,+bulk-memory` and a shared-memory wasm-bindgen build. The page must be cross-origin isolated; `web/sw.js` already sends `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, and `Cross-Origin-Resource-Policy: same-origin`. wgpu is built here with `fragile-send-sync-non-atomic-wasm`, which must be dropped once real threads exist. | Medium, and only for the call sites that spawn |
@@ -108,7 +159,7 @@ native shell or a protocol that has no browser equivalent.
 | Gamepad | `gilrs`, optional, native backends. | The Gamepad API. The mapping tables in `nf-game` stay. | Small |
 | Net (`nf-net`) | UDP, UPnP, NAT-PMP, and the lobby socket compile and do nothing useful in a browser. Not needed for one local level. | Out of scope for the first level. Later: WebRTC data channels or a websocket relay, with the lockstep session (`session.rs`) kept and `net.rs` replaced. | Large |
 | Movies | PCM is played through cpal from `nf-view`. | The same WebAudio output as gameplay audio. The decoder stays in `nf-formats`. | Medium, after audio |
-| Launcher UI | Native window (`nf-view::launcher`), Windows-only pieces behind `cfg(windows)`. | `web/` is that shell: pick a disc, show status. It is not a PWA cache yet (no offline shell, no icons). | Medium for the file picker; small for the cache |
+| Launcher UI | Native window (`nf-view::launcher`), Windows-only pieces behind `cfg(windows)`. | `web/` is that shell: it picks a disc, copies it, and lists the root. It is not a PWA cache yet (no offline shell, no icons). | Small for the cache |
 | `nf-extract` | Dev CLI. It typechecks and still reads a filesystem path. | Stays a native tool. | None |
 
 `cargo check --target wasm32-unknown-unknown` (the default members) succeeds.
@@ -117,11 +168,13 @@ That is typechecking, not a playable browser build: filesystem, UDP, and
 
 ## Next step toward one on-foot level
 
-1. A `Read + Seek` over an OPFS file, and `IsoImage::new` on a file the user picks.
-   No extract-xiso, no committed ISO.
-2. Call the existing level load (`nf-game` / the `nf-view` scene builder) on the
-   worker and draw with the wgpu device this crate already has. WebGL2 first if the
-   WebGPU canvas probe still fails; the readback path is the check that a WebGPU
-   device can clear.
-3. Fixed 60 Hz tick inside `requestAnimationFrame`. Keyboard into the sim's existing
+The disc is in OPFS and `IsoImage::new` can read it from the canvas worker.
+
+1. Keep the sync access handle open for the session (the listing closes it so a
+   replace can take the lock). Load one on-foot level through the existing
+   `nf-game` / `nf-view` scene path: `find` and `read_file`, including `FILES.BIN`.
+   Draw with the wgpu device this crate already has. WebGL2 first if the WebGPU
+   canvas probe still fails; the readback path is the check that a WebGPU device
+   can clear.
+2. Fixed 60 Hz tick inside `requestAnimationFrame`. Keyboard into the sim's existing
    actions. Leave audio, threads, and net until the level is on screen.
