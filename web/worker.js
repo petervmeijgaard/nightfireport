@@ -19,6 +19,7 @@ let discOpen = false;
 let keys = 0;
 let dx = 0;
 let dy = 0;
+let stopped = false;
 
 let ready;
 function wasm() {
@@ -28,6 +29,13 @@ function wasm() {
 
 function failMessage(error) {
   return error && error.message ? error.message : String(error);
+}
+
+function stopPump(error) {
+  if (stopped) return;
+  stopped = true;
+  const message = failMessage(error);
+  self.postMessage({ op: 'fatal', ok: false, error: message, status: `error: ${message}` });
 }
 
 self.onmessage = async (event) => {
@@ -65,6 +73,7 @@ self.onmessage = async (event) => {
     }
   } catch (error) {
     const message = failMessage(error);
+    stopped = true;
     if (data.canvas) {
       self.postMessage({ ready: false, status: `worker error: ${message}` });
       return;
@@ -87,11 +96,17 @@ async function openCanvas(data) {
   const backend = session.backend();
   self.postMessage({ ready: true, backend, status: `worker ${backend}` });
   function pump(t) {
+    if (stopped) return;
     if (session) {
-      session.set_input(keys, dx, dy);
-      dx = 0;
-      dy = 0;
-      session.frame(t);
+      try {
+        session.set_input(keys, dx, dy);
+        dx = 0;
+        dy = 0;
+        session.frame(t);
+      } catch (error) {
+        stopPump(error);
+        return;
+      }
     }
     requestAnimationFrame(pump);
   }
