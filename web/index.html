@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NightfirePort</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 14px/1.4 sans-serif; }
+    canvas { display: block; width: 100%; height: 100%; }
+    #nf-status { position: fixed; left: 12px; bottom: 12px; margin: 0; }
+  </style>
+</head>
+<body>
+  <canvas id="nf-canvas"></canvas>
+  <p id="nf-status">starting</p>
+  <script type="module" src="./shell.js"></script>
+</body>
+</html>

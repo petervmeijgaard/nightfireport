@@ -1,0 +1,8 @@
+{
+  "name": "NightfirePort",
+  "short_name": "Nightfire",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#000000",
+  "description": "Browser shell for the Nightfire port. The game disc stays on your machine."
+}

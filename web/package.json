@@ -1,0 +1,6 @@
+{
+  "name": "nightfireport-web",
+  "private": true,
+  "type": "module",
+  "description": "Browser shell for NightfirePort. No game data."
+}
