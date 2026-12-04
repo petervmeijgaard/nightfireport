@@ -1,0 +1,11 @@
+# `std::time::Instant::now` and `SystemTime::now` panic on wasm32-unknown-unknown.
+# `std::thread::sleep` and `std::thread::spawn` panic there too. The browser
+# build uses `web_time` (performance.now on the worker global) and
+# `nf_formats::host` for the thread calls that remain in shared code.
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "panics on wasm32; use web_time::Instant::now" },
+    { path = "std::time::SystemTime::now", reason = "panics on wasm32; use web_time::SystemTime::now" },
+    { path = "std::thread::sleep", reason = "panics on wasm32; use nf_formats::host::sleep" },
+    { path = "std::thread::spawn", reason = "panics on wasm32; use nf_formats::host::spawn, or cfg it off wasm32" },
+    { path = "std::thread::Builder::spawn", reason = "panics on wasm32; cfg the spawn off wasm32" },
+]

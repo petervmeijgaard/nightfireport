@@ -194,6 +194,16 @@ archive is one of the smaller story levels that still has a full static world.
 Skinned meshes need skeletons; this load passes none, so those actors are
 skipped instead of drawing in a bind pose.
 
+Load timing and `Scene::build`'s phase clock use `web_time::Instant`.
+`std::time::Instant::now` panics on `wasm32-unknown-unknown` (`time not
+implemented on this platform`). `web_time` reads `globalThis.performance`,
+which a worker has. The same replacement covers the other crates the wasm
+build links. `std::thread::sleep` and `spawn` in that code go through
+`nf_formats::host` or sit behind `cfg(not(target_arch = "wasm32"))`. A panic
+in the worker stops the frame loop and the page shows the message; input is
+a separate `RefCell` from the world, so a borrowed world cell does not make
+the next input call trap.
+
 The draw is `nf_view::gpu::Renderer` on the worker's `OffscreenCanvas`. WebGPU
 is required. The shader keeps the frame uniforms, the skin palette, and the
 morph weights in storage buffers, and WebGL2 has no storage buffers. A second

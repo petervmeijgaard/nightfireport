@@ -13,6 +13,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+          components: clippy
       - name: Browser shell tests
         run: node --test web/tests/*.test.js
       - name: Disc read and row stride
@@ -23,5 +24,7 @@ jobs:
         run: cargo test -p nf-web
       - name: Build the browser crate
         run: cargo build -p nf-web --target wasm32-unknown-unknown
+      - name: Reject std time and thread calls on wasm
+        run: cargo clippy -p nf-web -p nf-view -p nf-game -p nf-formats -p nf-audio -p nf-net -p nf-extract --target wasm32-unknown-unknown -- -A clippy::all -D clippy::disallowed_methods
       - name: Check the default crates
         run: cargo check --target wasm32-unknown-unknown
