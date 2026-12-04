@@ -652,6 +652,18 @@ fn wb(q: &wgpu::Queue, b: &wgpu::Buffer, off: u64, data: &[u8]) {
 #[inline]
 fn wt(q: &wgpu::Queue, dst: wgpu::TexelCopyTextureInfo, data: &[u8], layout: wgpu::TexelCopyBufferLayout, size: wgpu::Extent3d) {
     nf_formats::workcount::add("gpu: write_texture", data.len() as u64);
+    // WebGPU rejects a bytes-per-row that is not a multiple of 256. Native
+    // uploads stay packed: the same widths already run on the desktop device.
+    #[cfg(target_arch = "wasm32")]
+    if let Some(bpr) = layout.bytes_per_row {
+        if bpr > 0 && bpr % 256 != 0 {
+            let (padded, stride) = nf_formats::rows::pad_rows_256(data, bpr, size.height);
+            let mut layout = layout;
+            layout.bytes_per_row = Some(stride);
+            q.write_texture(dst, &padded, layout, size);
+            return;
+        }
+    }
     q.write_texture(dst, data, layout, size);
 }
 #[inline]
