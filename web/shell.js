@@ -398,6 +398,12 @@ async function importFile(file) {
 
 function onWorkerMessage(event) {
   const data = event.data || {};
+  if (data.op === 'fatal') {
+    setBusy(false);
+    errEl.textContent = data.error || data.status || 'The level view stopped.';
+    if (data.status) note(data.status);
+    return;
+  }
   if (data.ready && data.status) {
     backendName = (data.status.split(' ').pop() || '').trim();
     if (backendName === 'webgl') {
