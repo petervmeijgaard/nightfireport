@@ -23,6 +23,10 @@ cpal = "=0.18.2"  # fix-movie-playback: the movie PCM stream (the game plays it 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 winit = "0.30.13"
 
+# winit's wasm event loop clocks waits with web_time, not std::time.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1.1"
+
 [dev-dependencies]
 naga = { version = "30.0.1", features = ["wgsl-in"] }
 # mp-bots-states: the bot tests (tests/mp_bots_live.rs) need nf-game's `mp-bots` items; a dev-dependency

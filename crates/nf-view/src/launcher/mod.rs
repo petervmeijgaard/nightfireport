@@ -39,6 +39,17 @@ use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorIcon, Icon, Window, WindowId};
 
 use canvas::{Canvas, Fonts};
+
+/// `ControlFlow::WaitUntil`'s clock. winit uses `web_time::Instant` on wasm and
+/// `std::time::Instant` everywhere else; the two are not the same type.
+#[cfg(target_arch = "wasm32")]
+fn wait_until(ms: u64) -> web_time::Instant {
+    web_time::Instant::now() + Duration::from_millis(ms)
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn wait_until(ms: u64) -> Instant {
+    Instant::now() + Duration::from_millis(ms)
+}
 use config::LauncherConfig;
 use ui::{Btn, Disc, Ui};
 
@@ -664,12 +675,12 @@ impl ApplicationHandler for App {
         self.shot_check(el);
         let Some(g) = &self.gfx else { return };
         if g.window.is_minimized().unwrap_or(false) {
-            el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(250)));
+            el.set_control_flow(ControlFlow::WaitUntil(wait_until(250)));
             return;
         }
         // ~60 fps animation (the barrel's turn, the READY light, the button sheen); vsync paces the present.
         g.window.request_redraw();
-        el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(16)));
+        el.set_control_flow(ControlFlow::WaitUntil(wait_until(16)));
     }
 }
 
