@@ -3,17 +3,19 @@ name = "nf-web"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "Browser canvas for NightfirePort. Clears a solid color. No game data."
+description = "Browser canvas for NightfirePort. Clears a solid color and reads an imported disc image."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+nf-formats = { path = "../nf-formats" }
 
 # wgpu's WebGPU and WebGL2 backends, wasm-bindgen, and web-sys exist only for the
-# wasm target. A host `cargo test -p nf-web` stays a pure-Rust check of the clear
-# color and the readback row stride, and the native Windows build does not build
-# this package at all (it is not a default member).
+# wasm target. A host `cargo test -p nf-web` checks the clear color, the readback
+# row stride, and the disc listing. The native Windows build does not build this
+# package at all (it is not a default member). `nf-formats` is the existing ISO
+# reader; the wasm target wraps an OPFS file in `Read + Seek` and calls it.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1"
 futures-channel = "0.3"
@@ -24,6 +26,8 @@ web-sys = { version = "0.3", features = [
     "console",
     "CanvasRenderingContext2d",
     "DedicatedWorkerGlobalScope",
+    "FileSystemReadWriteOptions",
+    "FileSystemSyncAccessHandle",
     "HtmlCanvasElement",
     "ImageData",
     "OffscreenCanvas",
