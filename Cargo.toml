@@ -1,8 +1,9 @@
 [workspace]
 resolver = "2"
 # Product crates under crates/; dev-only tools under tools/ (product never depends on them).
-members = ["crates/nf-formats", "crates/nf-extract", "crates/nf-view", "crates/nf-game", "crates/nf-audio", "crates/nf-net", "crates/nf-android"]
-# nf-android (Android JNI bridge) is built only on request (`-p nf-android`); plain workspace commands skip it.
+members = ["crates/nf-formats", "crates/nf-extract", "crates/nf-view", "crates/nf-game", "crates/nf-audio", "crates/nf-net", "crates/nf-android", "crates/nf-web"]
+# nf-android (Android JNI bridge) and nf-web (the browser canvas) are built only on request
+# (`-p nf-android`, `-p nf-web`). Plain workspace commands stay the native Windows set.
 default-members = ["crates/nf-formats", "crates/nf-extract", "crates/nf-view", "crates/nf-game", "crates/nf-audio", "crates/nf-net"]
 
 [workspace.package]

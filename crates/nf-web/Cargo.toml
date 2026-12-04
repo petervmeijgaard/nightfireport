@@ -1,0 +1,39 @@
+[package]
+name = "nf-web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Browser canvas for NightfirePort. Clears a solid color. No game data."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+
+# wgpu's WebGPU and WebGL2 backends, wasm-bindgen, and web-sys exist only for the
+# wasm target. A host `cargo test -p nf-web` stays a pure-Rust check of the clear
+# color and the readback row stride, and the native Windows build does not build
+# this package at all (it is not a default member).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook = "0.1"
+futures-channel = "0.3"
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "console",
+    "CanvasRenderingContext2d",
+    "DedicatedWorkerGlobalScope",
+    "HtmlCanvasElement",
+    "ImageData",
+    "OffscreenCanvas",
+    "Window",
+] }
+wgpu = { version = "30.0.1", default-features = false, features = [
+    "std",
+    "parking_lot",
+    "wgsl",
+    "webgpu",
+    "webgl",
+    "fragile-send-sync-non-atomic-wasm",
+] }
