@@ -17,6 +17,7 @@ nf-formats = { path = "../nf-formats" }
 # package at all (it is not a default member). `nf-formats` is the existing ISO
 # reader; the wasm target wraps an OPFS file in `Read + Seek` and calls it.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+nf-view = { path = "../nf-view" }
 console_error_panic_hook = "0.1"
 futures-channel = "0.3"
 js-sys = "0.3"

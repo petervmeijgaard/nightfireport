@@ -1,0 +1,260 @@
+//! The worker's canvas: a clear until a level is loaded, then the static world
+//! with a free-fly camera.
+//!
+//! WebGL2 stays on the clear. The level shader uses storage buffers, and this
+//! build does not carry a second renderer for that backend.
+
+use crate::fly::{self, FlyCam};
+use crate::gpu::{self, Gpu};
+use crate::opfs::OpfsFile;
+use nf_formats::disc::read_files_bin_named;
+use nf_formats::iso9660::IsoImage;
+use nf_view::gpu::HudFrame;
+use std::cell::RefCell;
+use wasm_bindgen::prelude::*;
+use web_sys::FileSystemSyncAccessHandle;
+
+fn js_err(e: impl std::fmt::Display) -> JsValue {
+    JsValue::from_str(&e.to_string())
+}
+
+struct FlyView {
+    renderer: nf_view::gpu::Renderer,
+    cam: nf_view::Camera,
+    fly: FlyCam,
+    mirror: bool,
+    ticks: f64,
+}
+
+struct Inner {
+    gpu: Gpu,
+    depth: wgpu::TextureView,
+    disc: Option<IsoImage<OpfsFile>>,
+    view: Option<FlyView>,
+    keys: u32,
+    dx: f32,
+    dy: f32,
+    last_ms: f64,
+}
+
+#[wasm_bindgen]
+pub struct Session {
+    inner: RefCell<Inner>,
+}
+
+#[wasm_bindgen]
+impl Session {
+    pub fn backend(&self) -> String {
+        self.inner.borrow().gpu.backend.clone()
+    }
+
+    /// Take the sync handle for the rest of the session. Dropping the previous
+    /// disc closes its handle.
+    pub fn attach_disc(&self, handle: FileSystemSyncAccessHandle) -> Result<(), JsValue> {
+        let file = OpfsFile::open(handle).map_err(js_err)?;
+        let iso = IsoImage::new(file).map_err(js_err)?;
+        self.inner.borrow_mut().disc = Some(iso);
+        Ok(())
+    }
+
+    pub fn close_disc(&self) {
+        let mut g = self.inner.borrow_mut();
+        g.disc = None;
+        g.view = None;
+    }
+
+    /// Read one archive out of FILES.BIN and upload the static world.
+    /// The archive bytes are dropped once the scene exists, and the scene's
+    /// CPU copies are dropped once the GPU buffers exist.
+    pub fn load_level(&self, name: &str) -> Result<String, JsValue> {
+        let name = if name.trim().is_empty() {
+            fly::DEFAULT_LEVEL
+        } else {
+            name
+        };
+        let mut g = self.inner.borrow_mut();
+        if g.gpu.backend != "webgpu" {
+            return Err(js_err(fly::WEBGPU_REQUIRED));
+        }
+        let iso = g.disc.as_ref().ok_or_else(|| js_err("no disc open"))?;
+        let t0 = std::time::Instant::now();
+        let loaded = read_files_bin_named(iso, name).map_err(js_err)?;
+        let read_s = t0.elapsed().as_secs_f64();
+        let limits = g.gpu.device.limits();
+        let t1 = std::time::Instant::now();
+        let scene = nf_view::fly::load_archive(&loaded.bytes).map_err(js_err)?;
+        let scene_s = t1.elapsed().as_secs_f64();
+        let level_name = loaded.name.clone();
+        let entry_bytes = loaded.entry_bytes;
+        let files_bin_bytes = loaded.files_bin_bytes;
+        let index_bytes = loaded.index_bytes;
+        drop(loaded);
+        let vbytes = scene.vertices.len() * std::mem::size_of::<nf_view::scene::Vertex>();
+        if vbytes as u64 > limits.max_buffer_size {
+            return Err(js_err(format!(
+                "vertex buffer is {vbytes} bytes; this device allows {}",
+                limits.max_buffer_size
+            )));
+        }
+        let ubytes = 256usize * (scene.materials.len() + 2);
+        if ubytes as u64 > limits.max_storage_buffer_binding_size {
+            return Err(js_err(format!(
+                "frame storage is {ubytes} bytes; this device allows {}",
+                limits.max_storage_buffer_binding_size
+            )));
+        }
+        let max_tex = limits.max_texture_dimension_2d;
+        if let Some(t) = scene
+            .textures
+            .iter()
+            .find(|t| t.width > max_tex || t.height > max_tex)
+        {
+            return Err(js_err(format!(
+                "a texture is {}x{}, above this device's {max_tex}",
+                t.width, t.height
+            )));
+        }
+        let text = nf_view::fly::summary(&scene);
+        let cam = nf_view::fly::camera(&scene);
+        let fly = FlyCam {
+            pos: [cam.pos.x, cam.pos.y, cam.pos.z],
+            yaw: cam.yaw,
+            pitch: cam.pitch,
+        };
+        let mirror = scene.mirror_x;
+        // Free the previous level's GPU buffers before the new upload.
+        g.view = None;
+        let t2 = std::time::Instant::now();
+        let renderer = nf_view::gpu::Renderer::new(
+            &g.gpu.device,
+            &g.gpu.queue,
+            g.gpu.config.format,
+            &scene,
+            false,
+            false,
+        );
+        let gpu_s = t2.elapsed().as_secs_f64();
+        drop(scene);
+        g.view = Some(FlyView {
+            renderer,
+            cam,
+            fly,
+            mirror,
+            ticks: 0.0,
+        });
+        Ok(format!(
+            "level {}\nFILES.BIN entry {} bytes of {}\nACTION.ELF {} bytes (the file index)\nread {read_s:.2}s\nscene {scene_s:.2}s\ngpu upload {gpu_s:.2}s\n{text}",
+            level_name, entry_bytes, files_bin_bytes, index_bytes
+        ))
+    }
+
+    pub fn resize(&self, width: u32, height: u32) {
+        let mut g = self.inner.borrow_mut();
+        let width = width.max(1);
+        let height = height.max(1);
+        g.gpu.config.width = width;
+        g.gpu.config.height = height;
+        g.gpu.surface.configure(&g.gpu.device, &g.gpu.config);
+        g.depth = nf_view::gpu::depth_view(&g.gpu.device, width, height);
+    }
+
+    /// `keys` replaces the held set. Mouse deltas add until the next frame.
+    pub fn set_input(&self, keys: u32, dx: f32, dy: f32) {
+        let mut g = self.inner.borrow_mut();
+        g.keys = keys;
+        g.dx += dx;
+        g.dy += dy;
+    }
+
+    pub fn frame(&self, time_ms: f64) {
+        let mut g = self.inner.borrow_mut();
+        let dt = if g.last_ms == 0.0 {
+            0.0
+        } else {
+            ((time_ms - g.last_ms) / 1000.0).clamp(0.0, 0.1) as f32
+        };
+        g.last_ms = time_ms;
+        let keys = g.keys;
+        let dx = std::mem::take(&mut g.dx);
+        let dy = std::mem::take(&mut g.dy);
+        let Some(mut view) = g.view.take() else {
+            let _ = g.gpu.frame();
+            return;
+        };
+        fly::step(&mut view.fly, keys, dx, dy, dt);
+        view.cam.pos.x = view.fly.pos[0];
+        view.cam.pos.y = view.fly.pos[1];
+        view.cam.pos.z = view.fly.pos[2];
+        view.cam.yaw = view.fly.yaw;
+        view.cam.pitch = view.fly.pitch;
+        view.ticks += f64::from(dt) * 60.0;
+        let aspect = g.gpu.config.width as f32 / g.gpu.config.height.max(1) as f32;
+        let (vp, vp_rot) = view.cam.view_proj_for(aspect, view.mirror);
+        let eye = [view.cam.pos.x, view.cam.pos.y, view.cam.pos.z];
+        let ticks = view.ticks as u32;
+        let swap = match g.gpu.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(f)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                g.gpu.surface.configure(&g.gpu.device, &g.gpu.config);
+                g.depth = nf_view::gpu::depth_view(
+                    &g.gpu.device,
+                    g.gpu.config.width,
+                    g.gpu.config.height,
+                );
+                g.view = Some(view);
+                return;
+            }
+            other => {
+                web_sys::console::log_1(&JsValue::from_str(&format!(
+                    "nf-web: no swapchain image ({other:?})"
+                )));
+                g.view = Some(view);
+                return;
+            }
+        };
+        let target = swap.texture.create_view(&Default::default());
+        let hud = HudFrame::default();
+        let enc = view.renderer.render(
+            &g.gpu.device,
+            &g.gpu.queue,
+            &target,
+            &g.depth,
+            vp,
+            vp_rot,
+            eye,
+            ticks,
+            &[],
+            &hud,
+            None,
+            None,
+        );
+        g.gpu.queue.submit([enc.finish()]);
+        g.gpu.queue.present(swap);
+        g.view = Some(view);
+    }
+}
+
+/// Open the canvas device. The loop is the worker's `requestAnimationFrame`,
+/// which calls [`Session::frame`].
+#[wasm_bindgen]
+pub async fn create_session(canvas: JsValue, backend: &str) -> Result<Session, JsValue> {
+    console_error_panic_hook::set_once();
+    let gpu = Gpu::open(gpu::kind_of(canvas)?, backend).await?;
+    gpu.device.on_uncaptured_error(std::sync::Arc::new(|err| {
+        web_sys::console::error_1(&JsValue::from_str(&format!("GPU error: {err}")));
+    }));
+    let depth = nf_view::gpu::depth_view(&gpu.device, gpu.config.width, gpu.config.height);
+    Ok(Session {
+        inner: RefCell::new(Inner {
+            gpu,
+            depth,
+            disc: None,
+            view: None,
+            keys: 0,
+            dx: 0.0,
+            dy: 0.0,
+            last_ms: 0.0,
+        }),
+    })
+}

@@ -7,6 +7,7 @@
 //! it, and what is still native-only, is `docs/web-port.md`.
 
 mod disc;
+mod fly;
 
 #[cfg(target_arch = "wasm32")]
 mod opfs;
@@ -43,6 +44,8 @@ pub fn unpad_rows(padded: &[u8], width: u32, height: u32, stride: usize) -> Vec<
 
 #[cfg(target_arch = "wasm32")]
 mod gpu;
+#[cfg(target_arch = "wasm32")]
+mod session;
 
 #[cfg(test)]
 mod tests {

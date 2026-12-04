@@ -1,6 +1,6 @@
 // Canvas worker, and the only place a FileSystemSyncAccessHandle can be opened.
-// The page transfers an OffscreenCanvas here for the clear. Disc bytes are read
-// through the handle into the wasm ISO 9660 reader (`inspect_iso`).
+// The page transfers an OffscreenCanvas here. Until a level is loaded the
+// canvas clears. A level keeps the handle open and reads one FILES.BIN entry.
 
 import {
   CHUNK_BYTES,
@@ -11,7 +11,14 @@ import {
   requireSync,
   writeBlobAt,
 } from './disc.js';
-import init, { inspect_iso, start } from './pkg/nf_web.js';
+import { WEBGPU_REQUIRED } from './levels.js';
+import init, { create_session, inspect_iso } from './pkg/nf_web.js';
+
+let session;
+let discOpen = false;
+let keys = 0;
+let dx = 0;
+let dy = 0;
 
 let ready;
 function wasm() {
@@ -26,8 +33,26 @@ function failMessage(error) {
 self.onmessage = async (event) => {
   const data = event.data || {};
   try {
+    if (data.op === 'input') {
+      keys = data.keys >>> 0;
+      dx += data.dx || 0;
+      dy += data.dy || 0;
+      return;
+    }
+    if (data.op === 'resize') {
+      if (session) session.resize(data.width | 0, data.height | 0);
+      return;
+    }
+    if (data.op === 'close-disc') {
+      closeDisc();
+      return;
+    }
     if (data.canvas) {
       await openCanvas(data);
+      return;
+    }
+    if (data.op === 'load-level') {
+      await loadLevel(data.level);
       return;
     }
     if (data.op === 'inspect') {
@@ -48,13 +73,49 @@ self.onmessage = async (event) => {
   }
 };
 
+function closeDisc() {
+  if (session && discOpen) session.close_disc();
+  discOpen = false;
+}
+
 async function openCanvas(data) {
   const canvas = data.canvas;
   canvas.width = data.width;
   canvas.height = data.height;
   await wasm();
-  const backend = await start(canvas, data.backend);
+  session = await create_session(canvas, data.backend);
+  const backend = session.backend();
   self.postMessage({ ready: true, backend, status: `worker ${backend}` });
+  function pump(t) {
+    if (session) {
+      session.set_input(keys, dx, dy);
+      dx = 0;
+      dy = 0;
+      session.frame(t);
+    }
+    requestAnimationFrame(pump);
+  }
+  requestAnimationFrame(pump);
+}
+
+async function loadLevel(level) {
+  if (!session) {
+    throw new Error('The level draws on the worker canvas. Open the page without ?present=.');
+  }
+  if (session.backend() !== 'webgpu') throw new Error(WEBGPU_REQUIRED);
+  self.postMessage({ op: 'load-level', loading: true, status: `Loading ${level}…` });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  if (!discOpen) {
+    const root = await directory();
+    const fileHandle = await root.getFileHandle(DISC_FILE);
+    const access = await fileHandle.createSyncAccessHandle();
+    session.attach_disc(access);
+    discOpen = true;
+  }
+  let report = session.load_level(level);
+  const mem = self.performance && self.performance.memory;
+  if (mem && mem.usedJSHeapSize) report += `\njs heap ${mem.usedJSHeapSize} bytes`;
+  self.postMessage({ op: 'load-level', ok: true, report });
 }
 
 async function directory() {
@@ -66,6 +127,9 @@ async function directory() {
 
 async function postInspect() {
   await wasm();
+  if (discOpen) {
+    throw new Error('The level has the disc open. Replace it before listing the root.');
+  }
   const root = await directory();
   const fileHandle = await root.getFileHandle(DISC_FILE);
   const access = await fileHandle.createSyncAccessHandle();
