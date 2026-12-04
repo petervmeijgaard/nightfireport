@@ -1,8 +1,15 @@
-//! Browser entry for NightfirePort. It clears a canvas; it does not load a disc.
+//! Browser entry for NightfirePort. It clears a canvas and, on wasm, reads a disc
+//! image the page has stored in origin-private file storage.
 //!
-//! The host build of this crate is the color and the readback unpack (`unpad_rows`).
-//! The wgpu loop is `gpu`, compiled only for `wasm32-unknown-unknown`. How to build
-//! and serve it, and what is still native-only, is `docs/web-port.md`.
+//! The host build of this crate is the clear color, the readback unpack (`unpad_rows`),
+//! and the disc listing (`disc_report`). The wgpu loop (`gpu`) and the OPFS reader
+//! (`opfs`) are compiled only for `wasm32-unknown-unknown`. How to build and serve
+//! it, and what is still native-only, is `docs/web-port.md`.
+
+mod disc;
+
+#[cfg(target_arch = "wasm32")]
+mod opfs;
 
 /// The clear color as unorm bytes. Every frame paints this, on the swapchain and
 /// on the readback texture.
