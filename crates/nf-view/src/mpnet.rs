@@ -21,7 +21,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Instant;
+use web_time::Instant;
 
 use nf_game::mp::{MpPlayer, MpSettings};
 use nf_game::player;
@@ -600,7 +600,7 @@ impl NetCore {
     /// exchange blocks for up to a few seconds).
     fn drop_reach(&mut self) {
         if let Some(mut r) = self.reach_host.take() {
-            std::thread::spawn(move || r.close());
+            nf_formats::host::spawn(move || r.close());
         }
         self.reach_join = None;
     }
@@ -1431,7 +1431,7 @@ impl crate::menu::MpSession for SessionProxy {
 
 /// A per-run seed for STUN transaction ids / punch nonces (not security relevant).
 fn reach_seed() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64)
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64)
 }
 
 #[cfg(test)]
@@ -1561,10 +1561,10 @@ mod cloud_tests {
     }
 
     fn wait_until(mut done: impl FnMut() -> bool) {
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         while !done() {
             assert!(t0.elapsed() < std::time::Duration::from_secs(10), "timed out");
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            nf_formats::host::sleep(std::time::Duration::from_millis(20));
         }
     }
 
@@ -1611,10 +1611,10 @@ mod cloud_tests {
         let host = NetCore::host(0).unwrap();
         let now = host.borrow().epoch.elapsed().as_millis() as u64;
         host.borrow_mut().start_resend = Some((vec![1, 2, 3], now + START_RESEND_EVERY_MS, now + START_RESEND_FOR_MS));
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         while host.borrow().start_resend.is_some() {
             host.borrow_mut().poll();
-            std::thread::sleep(std::time::Duration::from_micros(1_000_000 / 240));
+            nf_formats::host::sleep(std::time::Duration::from_micros(1_000_000 / 240));
         }
         let secs = t0.elapsed().as_secs_f32();
         assert!((1.9..2.5).contains(&secs), "the repeat ran {secs} s");

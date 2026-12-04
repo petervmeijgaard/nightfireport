@@ -8,3 +8,4 @@ publish.workspace = true
 [dependencies]
 cpal = "=0.18.2"
 nf-formats = { path = "../nf-formats" }
+web-time = "1.1"

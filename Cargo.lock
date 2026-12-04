@@ -1091,6 +1091,7 @@ version = "0.0.1"
 dependencies = [
  "cpal",
  "nf-formats",
+ "web-time",
 ]
 
 [[package]]
@@ -1101,6 +1102,7 @@ dependencies = [
  "nf-formats",
  "nf-game",
  "nf-view",
+ "web-time",
 ]
 
 [[package]]
@@ -1118,11 +1120,15 @@ name = "nf-game"
 version = "0.0.1"
 dependencies = [
  "nf-formats",
+ "web-time",
 ]
 
 [[package]]
 name = "nf-net"
 version = "0.0.1"
+dependencies = [
+ "web-time",
+]
 
 [[package]]
 name = "nf-view"
@@ -1158,6 +1164,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "web-time",
  "wgpu",
 ]
 

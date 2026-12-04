@@ -103,10 +103,16 @@ pub struct Pending {
 /// tens of seconds, never per frame) [S].
 pub fn spawn_http(req: HttpRequest) -> Pending {
     let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("nf-cloud".into())
-        .spawn(move || { let _ = tx.send(http_send(req)); })
-        .expect("spawn the cloud request thread");
+    let run = move || { let _ = tx.send(http_send(req)); };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::thread::Builder::new()
+            .name("nf-cloud".into())
+            .spawn(run)
+            .expect("spawn the cloud request thread");
+    }
+    #[cfg(target_arch = "wasm32")]
+    run();
     Pending { rx }
 }
 
@@ -378,12 +384,18 @@ impl CloudHost {
         self.leaving = true;
         self.inflight = None;
         let url = format!("{}/v1/host", self.url.trim_end_matches('/'));
-        std::thread::Builder::new()
-            .name("nf-cloud-leave".into())
-            .spawn(move || {
-                let _ = http_send(HttpRequest { method: "DELETE", url, body: None, max_secs: CLOUD_TIMEOUT_SECS });
-            })
-            .ok();
+        let run = move || {
+            let _ = http_send(HttpRequest { method: "DELETE", url, body: None, max_secs: CLOUD_TIMEOUT_SECS });
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::thread::Builder::new()
+                .name("nf-cloud-leave".into())
+                .spawn(run)
+                .ok();
+        }
+        #[cfg(target_arch = "wasm32")]
+        run();
     }
 
     /// Starts the period's POST when due; drains the previous one's answer.

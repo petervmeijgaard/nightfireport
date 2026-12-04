@@ -11,3 +11,4 @@ mp-bots = []
 
 [dependencies]
 nf-formats = { path = "../nf-formats" }
+web-time = "1.1"

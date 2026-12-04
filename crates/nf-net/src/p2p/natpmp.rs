@@ -63,7 +63,7 @@ fn ask(gw: SocketAddr, req: &[u8], want: u8) -> Result<Vec<u8>, PmpError> {
     for _ in 0..3 {
         sock.send_to(req, gw).map_err(|e| PmpError::Io(e.to_string()))?;
         sock.set_read_timeout(Some(wait)).ok();
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         while t0.elapsed() < wait {
             match sock.recv_from(&mut buf) {
                 Ok((n, from)) if from.ip() == gw.ip() && n >= 2 && buf[1] == want => return Ok(buf[..n].to_vec()),

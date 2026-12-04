@@ -28,7 +28,8 @@ pub mod update;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use anyhow::{Context, Result};
 use winit::application::ApplicationHandler;
@@ -40,8 +41,8 @@ use winit::window::{CursorIcon, Icon, Window, WindowId};
 
 use canvas::{Canvas, Fonts};
 
-/// `ControlFlow::WaitUntil`'s clock. winit uses `web_time::Instant` on wasm and
-/// `std::time::Instant` everywhere else; the two are not the same type.
+/// `ControlFlow::WaitUntil`'s clock. `web_time::Instant` is `std::time::Instant`
+/// off wasm, and `performance.now()` on wasm, which is the clock winit uses.
 #[cfg(target_arch = "wasm32")]
 fn wait_until(ms: u64) -> web_time::Instant {
     web_time::Instant::now() + Duration::from_millis(ms)
@@ -132,7 +133,7 @@ pub fn run() -> Result<()> {
         // v0.1.0 shipped the game as a second exe; the game is now this program (`--game`).
         let _ = std::fs::remove_file(dir.join(platform::LEGACY_GAME_EXE));
         if update::current_version().is_some() { update::write_notices(); }
-        std::thread::spawn(move || for _ in 0..20 { update::cleanup_old(&dir); std::thread::sleep(Duration::from_millis(500)); });
+        nf_formats::host::spawn(move || for _ in 0..20 { update::cleanup_old(&dir); nf_formats::host::sleep(Duration::from_millis(500)); });
     }
     let update_rx = (update::current_version().is_some() && std::env::var_os("NF_NO_UPDATE").is_none()).then(|| {
         ui.updating = true;
@@ -160,7 +161,7 @@ enum UpdateMsg {
 /// Runs check → download → install on a thread (update.rs).
 fn spawn_update() -> std::sync::mpsc::Receiver<UpdateMsg> {
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    nf_formats::host::spawn(move || {
         let msg = match update::check() {
             Ok(None) => UpdateMsg::Done(None),
             Err(e) => UpdateMsg::Done(Some(format!("Couldn't check for updates ({e})."))),

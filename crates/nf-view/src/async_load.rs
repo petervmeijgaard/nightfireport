@@ -41,7 +41,7 @@
 /// debugger's sake.
 pub struct Job<T> {
     rx: std::sync::mpsc::Receiver<Option<T>>,
-    started: std::time::Instant,
+    started: web_time::Instant,
     /// Set once `poll` has delivered a terminal result (a value or a worker death): a drained
     /// channel afterwards means "done", never "died" — `try_recv` can't tell them apart.
     done: bool,
@@ -49,6 +49,11 @@ pub struct Job<T> {
 
 impl<T: Send + 'static> Job<T> {
     pub fn spawn(run: impl FnOnce() -> T + Send + 'static) -> Self {
+        // wasm32 has no threads. Run the build on this call, the same contract as `inline`.
+        #[cfg(target_arch = "wasm32")]
+        { return Self::inline(run); }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
         let (tx, rx) = std::sync::mpsc::channel();
         let spawned = std::thread::Builder::new().name("level-load".into()).spawn(move || {
             // The default panic hook still prints the panic; `None` is the frame loop's signal.
@@ -60,7 +65,8 @@ impl<T: Send + 'static> Job<T> {
             // load's failure mode — a frozen window — is strictly worse).
             eprintln!("level-load: worker thread unavailable; the load is lost");
         }
-        Self { rx, started: std::time::Instant::now(), done: false }
+        Self { rx, started: web_time::Instant::now(), done: false }
+        }
     }
 
     /// The test seam: the "worker" runs synchronously, `poll` still reads it off the channel —
@@ -68,7 +74,7 @@ impl<T: Send + 'static> Job<T> {
     pub fn inline(run: impl FnOnce() -> T) -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
         let _ = tx.send(Some(run()));
-        Self { rx, started: std::time::Instant::now(), done: false }
+        Self { rx, started: web_time::Instant::now(), done: false }
     }
 
     /// The load's elapsed time in 60 Hz vblank units — the game counts the dots in vblanks
@@ -104,12 +110,12 @@ mod tests {
 
     #[test]
     fn job_delivers_value_and_ticks_advance() {
-        let mut j = Job::spawn(|| { std::thread::sleep(std::time::Duration::from_millis(120)); 42u32 });
+        let mut j = Job::spawn(|| { nf_formats::host::sleep(std::time::Duration::from_millis(120)); 42u32 });
         let mut saw_pending = false;
         let t0 = j.elapsed_ticks();
         loop {
             match j.poll() {
-                None => { saw_pending = true; std::thread::sleep(std::time::Duration::from_millis(20)); }
+                None => { saw_pending = true; nf_formats::host::sleep(std::time::Duration::from_millis(20)); }
                 Some(Some(v)) => {
                     assert_eq!(v, 42, "the worker's value must arrive through the channel");
                     break;
@@ -131,7 +137,7 @@ mod tests {
         let mut r = None;
         for _ in 0..200 {
             if let Some(p) = j.poll() { r = Some(p); break; }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            nf_formats::host::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(r, Some(None), "a panicked worker must surface as Some(None), never hang the loop");
         // Sister: after the panic the channel stays drained (no repeat, no stuck value).

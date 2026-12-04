@@ -19,13 +19,12 @@ glam = "0.34.1"
 ab_glyph = "0.2.32"  # launcher: system-font text (already in the lock via sctk-adwaita)
 gilrs = { version = "0.11.2", optional = true }
 cpal = "=0.18.2"  # fix-movie-playback: the movie PCM stream (the game plays it through the SPU2; the port mixes through cpal)
+# Off wasm this is `std::time`. On wasm32 it is `performance.now()` via the
+# worker global, because `std::time::Instant::now` panics there.
+web-time = "1.1"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 winit = "0.30.13"
-
-# winit's wasm event loop clocks waits with web_time, not std::time.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-web-time = "1.1"
 
 [dev-dependencies]
 naga = { version = "30.0.1", features = ["wgsl-in"] }

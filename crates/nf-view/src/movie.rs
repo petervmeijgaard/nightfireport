@@ -172,7 +172,7 @@ pub struct Player {
     last: Option<(u32, u32, Vec<u8>)>,
     /// Frames pulled since `started` (the pacing clock).
     tick: u32,
-    started: Option<std::time::Instant>,
+    started: Option<web_time::Instant>,
     ended: bool,
     /// 60 Hz ticks the hold has waited for the first picture.
     waited: u32,
@@ -219,7 +219,7 @@ pub struct Player {
 /// Per-movie playback timing, one log line per movie (real-path lag evidence). Port diagnostics only.
 #[derive(Default)]
 struct Timing {
-    last_present: Option<std::time::Instant>,
+    last_present: Option<web_time::Instant>,
     presents: u32,
     worst_gap_ms: f64,
     gaps_over_50ms: u32,
@@ -344,7 +344,7 @@ impl Player {
     /// has arrived. (Pulling on every second CALL tied the movie to the render rate: ~66 frames a second on a fast
     /// display, measured 2026-10-15.)
     pub fn present(&mut self) -> Option<(u32, u32, &[u8])> {
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         let start = *self.started.get_or_insert(now);
         #[cfg(feature = "movies")]
         {
@@ -420,7 +420,7 @@ impl Player {
     /// shown) so the picture lands back on the sound instead of slipping behind it. Ahead of the
     /// audio, the current picture holds.
     #[cfg(feature = "movies")]
-    fn present_on_audio(&mut self, now: std::time::Instant, t: f64) -> Option<(u32, u32, &[u8])> {
+    fn present_on_audio(&mut self, now: web_time::Instant, t: f64) -> Option<(u32, u32, &[u8])> {
         let due = (t * 30.0) as u32 + 1;
         self.timing.audio_clocked = true;
         self.timing.worst_behind = self.timing.worst_behind.max(due.saturating_sub(self.tick + 1));
@@ -474,7 +474,7 @@ impl Drop for Player {
 /// Seconds since the Unix epoch (the log's timestamp; no date crate in the tree).
 #[cfg(feature = "movies")]
 fn chrono_now() -> String {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| format!("t={}", d.as_secs())).unwrap_or_default()
+    web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| format!("t={}", d.as_secs())).unwrap_or_default()
 }
 
 /// movie-volume: the game's movie gain chain. `psiStartBackgroundMovie` stores
@@ -882,6 +882,12 @@ impl MovieStream {
             let (tx, rx) = std::sync::mpsc::sync_channel::<WorkerMsg>((STREAM_AHEAD / DECODE_THREADS).max(1));
             rxs.push(rx);
             let (stop2, chunks, head, es) = (stop.clone(), chunks.clone(), head.clone(), es.clone());
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (tx, stop2, chunks, head, es, w);
+                anyhow::bail!("movie decode needs threads; this wasm build has none");
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             handles.push(std::thread::Builder::new().name(format!("movie-{code:08x}-{w}")).spawn(move || {
                 // Thread w decodes the units at global positions w, w+N, w+2N, … (a looping movie
                 // keeps counting past the end, so the round-robin order holds across the wrap).
@@ -940,7 +946,7 @@ impl MovieStream {
         // (a bare join here would deadlock against the bounded channels).
         while self.handles.iter().any(|h| !h.is_finished()) {
             for rx in &self.rx { while rx.try_recv().is_ok() {} }
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            nf_formats::host::sleep(std::time::Duration::from_millis(1));
         }
         for h in self.handles.drain(..) { let _ = h.join(); }
         self.current = None;
@@ -1043,7 +1049,7 @@ mod lag_tests {
         let iso = nf_formats::iso9660::IsoImage::open(&path).unwrap();
         let Ok(m) = Movie::load(&iso, "07300004") else { return };
         let mut s = MovieStream::start(&m, false).unwrap();
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         let mut n = 0usize;
         while n < 900 && t0.elapsed().as_secs() < 60 {
             if s.advance() { n += 1 } else if s.finished { break } else { std::thread::yield_now() }
@@ -1074,7 +1080,7 @@ mod lag_tests {
         }
         let mut s = MovieStream::start(&m, false).unwrap();
         let mut got = Vec::new();
-        let t0 = std::time::Instant::now();
+        let t0 = web_time::Instant::now();
         while got.len() < want.len() && t0.elapsed().as_secs() < 60 {
             if s.advance() { got.push(nf_formats::sha1::hex(&nf_formats::sha1::sha1(&s.frame().unwrap().y))) } else { std::thread::yield_now() }
         }
@@ -1091,20 +1097,20 @@ mod lag_tests {
         let Some(path) = iso() else { return };
         let Ok(mut p) = Player::start(&path, 0x0730_0004, 100) else { return };
         // Let the decoder build its lead, as during the map-load fade.
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        let now = std::time::Instant::now();
+        nf_formats::host::sleep(std::time::Duration::from_secs(2));
+        let now = web_time::Instant::now();
         assert!(p.present_on_audio(now, 0.0).is_some(), "the first picture shows at audio 0");
         assert_eq!(p.tick, 1);
         // The audio is 1.5 s in (45 pictures): one present must land on picture 46.
         let mut ok = false;
         for _ in 0..200 {
-            p.present_on_audio(std::time::Instant::now(), 1.5);
+            p.present_on_audio(web_time::Instant::now(), 1.5);
             if p.tick == 46 { ok = true; break }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            nf_formats::host::sleep(std::time::Duration::from_millis(10));
         }
         assert!(ok, "the picture stopped at {} instead of catching up to 46", p.tick);
         // Sister: with the audio clock standing still the picture holds (never runs ahead).
-        for _ in 0..10 { p.present_on_audio(std::time::Instant::now(), 1.5); }
+        for _ in 0..10 { p.present_on_audio(web_time::Instant::now(), 1.5); }
         assert_eq!(p.tick, 46, "the picture ran ahead of the audio");
     }
 }

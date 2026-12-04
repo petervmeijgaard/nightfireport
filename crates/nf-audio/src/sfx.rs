@@ -298,8 +298,16 @@ impl Driver {
     pub fn predecode_in_background(&mut self) {
         let Some(job) = self.predecode_job() else { return };
         let (tx, rx) = std::sync::mpsc::channel();
-        let spawned = std::thread::Builder::new().name("sound predecode".into()).spawn(move || { let _ = tx.send(job.run()); });
-        if spawned.is_ok() { self.predecoded = Some(rx); }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = tx.send(job.run());
+            self.predecoded = Some(rx);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let spawned = std::thread::Builder::new().name("sound predecode".into()).spawn(move || { let _ = tx.send(job.run()); });
+            if spawned.is_ok() { self.predecoded = Some(rx); }
+        }
     }
 
     /// `predecode_in_background`'s work run on this thread (tests and probes: the caches full now).
@@ -1382,7 +1390,7 @@ mod tests {
             headless.batch(|d, out| if start { d.start(out, 7, None, 0, None); });
             device.batch(|d, out| if start { d.start(out, 7, None, 0, None); });
             // The device's thread runs on: some frames take 0 ms, some 25 ms of wall time.
-            std::thread::sleep(std::time::Duration::from_millis(if frame % 3 == 0 { 25 } else { 0 }));
+            nf_formats::host::sleep(std::time::Duration::from_millis(if frame % 3 == 0 { 25 } else { 0 }));
             assert_eq!(headless.driver.ids(), device.driver.ids(), "frame {frame}: the live items match");
             seen_live |= !headless.driver.ids().is_empty();
         }
