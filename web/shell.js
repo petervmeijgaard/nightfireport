@@ -1,12 +1,39 @@
 // Launcher page. Registers the service worker, then starts the clear either in
 // a worker (OffscreenCanvas) or, with ?present=readback, by copying pixels
-// back to this canvas.
+// back to this canvas. A disc image is copied into OPFS and read from the worker.
 
 import { chooseBackend, isolationAction, presentMode, presenter } from './boot.js';
+import {
+  CHUNK_BYTES,
+  DISC_FILE,
+  META_FILE,
+  discErrorText,
+  formatBytes,
+  metaBytes,
+  parseMeta,
+  progressPercent,
+  progressText,
+  sliceStream,
+  writeMode,
+  writeStream,
+} from './disc.js';
 
 const RELOAD_KEY = 'nf-web-isolate-reload';
 const canvas = document.getElementById('nf-canvas');
 const status = document.getElementById('nf-status');
+const disc = document.getElementById('nf-disc');
+const fileInput = document.getElementById('nf-file');
+const pickLabel = document.getElementById('nf-pick');
+const useBtn = document.getElementById('nf-use');
+const replaceBtn = document.getElementById('nf-replace');
+const have = document.getElementById('nf-disc-have');
+const progressEl = document.getElementById('nf-disc-progress');
+const bar = document.getElementById('nf-disc-bar');
+const listing = document.getElementById('nf-listing');
+const errEl = document.getElementById('nf-disc-error');
+
+let worker;
+let busy = false;
 
 function note(text) {
   status.textContent = text;
@@ -14,6 +41,10 @@ function note(text) {
   if (backend) canvas.dataset.nfBackend = backend.split(' ').pop();
   if (pixel) canvas.dataset.nfPixel = pixel;
   canvas.dataset.nfReady = text.startsWith('error') ? '' : '1';
+}
+
+function discState(name) {
+  document.documentElement.dataset.nfDisc = name;
 }
 
 function sizeCanvas() {
@@ -100,6 +131,220 @@ async function backendThatPresents(requested, search) {
   return 'webgl';
 }
 
+function explain(error) {
+  return discErrorText(error && error.name, error && error.message ? error.message : String(error));
+}
+
+function setBusy(on) {
+  busy = on;
+  fileInput.disabled = on;
+  useBtn.disabled = on;
+  replaceBtn.disabled = on;
+}
+
+function showProgress(written, total) {
+  bar.hidden = false;
+  bar.max = 100;
+  bar.value = progressPercent(written, total);
+  progressEl.textContent = progressText(written, total);
+}
+
+function showStored(stored, keepError) {
+  listing.textContent = '';
+  if (!stored) {
+    have.textContent = 'No disc imported. Choose an .iso, or drop one on this page.';
+    useBtn.hidden = true;
+    replaceBtn.hidden = true;
+    pickLabel.hidden = false;
+    if (!keepError) discState('pick');
+    return;
+  }
+  if (stored.incomplete) {
+    have.textContent = 'A previous import did not finish. Choose the .iso again.';
+    useBtn.hidden = true;
+    replaceBtn.hidden = false;
+    pickLabel.hidden = true;
+    if (!keepError) discState('incomplete');
+    return;
+  }
+  have.textContent = `Saved disc: ${stored.name} (${formatBytes(stored.size)}). Use it, or replace it.`;
+  useBtn.hidden = false;
+  replaceBtn.hidden = false;
+  pickLabel.hidden = true;
+  if (!keepError) discState('reuse');
+}
+
+async function refreshStored(keepError) {
+  if (!navigator.storage || typeof navigator.storage.getDirectory !== 'function') {
+    have.textContent = 'This browser has no origin private file system. The canvas still runs.';
+    useBtn.hidden = true;
+    replaceBtn.hidden = true;
+    pickLabel.hidden = true;
+    fileInput.disabled = true;
+    if (!keepError) discState('unsupported');
+    return;
+  }
+  const root = await navigator.storage.getDirectory();
+  let fileSize = 0;
+  let text = '';
+  try {
+    const fileHandle = await root.getFileHandle(DISC_FILE);
+    fileSize = (await fileHandle.getFile()).size;
+  } catch {
+    showStored(null);
+    return;
+  }
+  try {
+    const metaHandle = await root.getFileHandle(META_FILE);
+    text = await (await metaHandle.getFile()).text();
+  } catch {
+    text = '';
+  }
+  showStored(parseMeta(text, fileSize), keepError);
+}
+
+async function copyWritable(fileHandle, file) {
+  const writable = await fileHandle.createWritable();
+  let written = 0;
+  try {
+    const total = await writeStream(sliceStream(file, CHUNK_BYTES), async (chunk) => {
+      await writable.write(chunk);
+      written += chunk.byteLength;
+      showProgress(written, file.size);
+    });
+    if (total !== file.size) throw new Error(`copied ${total} of ${file.size} bytes`);
+    await writable.close();
+  } catch (error) {
+    try { await writable.abort(); } catch { /* a failed close leaves the previous file */ }
+    throw error;
+  }
+}
+
+async function writeMetaWritable(root, meta) {
+  const fileHandle = await root.getFileHandle(META_FILE, { create: true });
+  const writable = await fileHandle.createWritable();
+  try {
+    await writable.write(metaBytes(meta));
+    await writable.close();
+  } catch (error) {
+    try { await writable.abort(); } catch { /* the name file is small; the disc copy already finished */ }
+    throw error;
+  }
+}
+
+function failDisc(error) {
+  setBusy(false);
+  bar.hidden = true;
+  progressEl.textContent = '';
+  errEl.textContent = explain(error);
+  discState('error');
+  refreshStored(true).catch((err) => {
+    errEl.textContent = explain(err);
+  });
+}
+
+async function importFile(file) {
+  if (busy) return;
+  if (!file || !file.size) {
+    failDisc(new Error('That file is empty.'));
+    return;
+  }
+  setBusy(true);
+  errEl.textContent = '';
+  listing.textContent = '';
+  discState('copying');
+  progressEl.textContent = `Copying ${file.name}…`;
+  showProgress(0, file.size);
+  try {
+    if (navigator.storage && navigator.storage.persist) {
+      try { await navigator.storage.persist(); } catch { /* the browser may still evict private storage */ }
+    }
+    const root = await navigator.storage.getDirectory();
+    const fileHandle = await root.getFileHandle(DISC_FILE, { create: true });
+    const meta = { name: file.name, size: file.size };
+    const mode = writeMode(typeof fileHandle.createWritable === 'function', location.search);
+    if (mode === 'writable') {
+      await copyWritable(fileHandle, file);
+      await writeMetaWritable(root, meta);
+      progressEl.textContent = 'Reading the disc…';
+      bar.hidden = true;
+      worker.postMessage({ op: 'inspect' });
+    } else {
+      worker.postMessage({ op: 'import-sync', file, meta });
+    }
+  } catch (error) {
+    failDisc(error);
+  }
+}
+
+function onWorkerMessage(event) {
+  const data = event.data || {};
+  if (data.status) note(data.status);
+  if (data.op === 'progress') {
+    showProgress(data.written, data.total);
+    return;
+  }
+  if (data.ok === false) {
+    failDisc(new Error(data.error || 'Could not read the disc.'));
+    return;
+  }
+  if (data.op === 'inspect') {
+    setBusy(false);
+    bar.hidden = true;
+    progressEl.textContent = '';
+    errEl.textContent = '';
+    listing.textContent = data.report || '';
+    have.textContent = 'Disc open. The root directory is below.';
+    useBtn.hidden = true;
+    replaceBtn.hidden = false;
+    pickLabel.hidden = true;
+    discState('open');
+  }
+}
+
+function bindDisc() {
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    if (file) importFile(file);
+  });
+  useBtn.addEventListener('click', () => {
+    if (busy) return;
+    setBusy(true);
+    errEl.textContent = '';
+    listing.textContent = '';
+    progressEl.textContent = 'Reading the disc…';
+    discState('reading');
+    worker.postMessage({ op: 'inspect' });
+  });
+  replaceBtn.addEventListener('click', () => fileInput.click());
+
+  let depth = 0;
+  window.addEventListener('dragenter', (event) => {
+    event.preventDefault();
+    depth += 1;
+    disc.classList.add('nf-drop');
+  });
+  window.addEventListener('dragover', (event) => {
+    event.preventDefault();
+  });
+  window.addEventListener('dragleave', () => {
+    depth -= 1;
+    if (depth <= 0) {
+      depth = 0;
+      disc.classList.remove('nf-drop');
+    }
+  });
+  window.addEventListener('drop', (event) => {
+    event.preventDefault();
+    depth = 0;
+    disc.classList.remove('nf-drop');
+    if (busy) return;
+    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    if (file) importFile(file);
+  });
+}
+
 async function boot() {
   const keepGoing = await ensureIsolation();
   if (!keepGoing) return;
@@ -111,11 +356,20 @@ async function boot() {
   });
   const requested = await chooseBackend(navigator.gpu, location.search);
   const backend = await backendThatPresents(requested, location.search);
+  worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  worker.onmessage = onWorkerMessage;
+  worker.onerror = (event) => {
+    note(`error: ${event.message}`);
+    errEl.textContent = event.message || 'The disc worker failed to load. Build the wasm first (docs/web-port.md).';
+    discState('error');
+  };
+  bindDisc();
+  refreshStored().catch((error) => {
+    errEl.textContent = explain(error);
+    discState('error');
+  });
   if (which === 'worker') {
     const offscreen = canvas.transferControlToOffscreen();
-    const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-    worker.onmessage = (event) => note(event.data.status || '');
-    worker.onerror = (event) => note(`error: ${event.message}`);
     worker.postMessage({ canvas: offscreen, width: canvas.width, height: canvas.height, backend }, [offscreen]);
     return;
   }

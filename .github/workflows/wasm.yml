@@ -14,8 +14,8 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - name: Browser shell tests
-        run: node --test web/tests/shell.test.js
-      - name: Clear-color unit tests
+        run: node --test web/tests/*.test.js
+      - name: nf-web unit tests
         run: cargo test -p nf-web
       - name: Build the browser crate
         run: cargo build -p nf-web --target wasm32-unknown-unknown
