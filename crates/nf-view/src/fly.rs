@@ -10,20 +10,28 @@
 
 use crate::scene::{self, Scene};
 use anyhow::{Context, Result};
+use nf_formats::level::Level;
 use std::collections::HashMap;
+
+/// Parse `bytes` as a level archive. The error text is the one the browser shows.
+pub fn parse_level(bytes: &[u8]) -> Result<Level> {
+    Level::parse(bytes).context("level archive")
+}
+
+/// Static world from an already-parsed archive: cels only, no skeletons, no drone sim.
+pub fn scene_from_level(level: &Level) -> Scene {
+    let skeletons = HashMap::new();
+    let sequences = HashMap::new();
+    scene::Scene::build(level, true, &skeletons, sequences, None, 0, None)
+}
 
 /// Parse `bytes` as a level archive and build the static world.
 pub fn load_archive(bytes: &[u8]) -> Result<Scene> {
-    let level = nf_formats::level::Level::parse(bytes).context("level archive")?;
-    let skeletons = HashMap::new();
-    let sequences = HashMap::new();
-    Ok(scene::Scene::build(
-        &level, true, &skeletons, sequences, None, 0, None,
-    ))
+    Ok(scene_from_level(&parse_level(bytes)?))
 }
 
-/// The viewer's start camera: Player1's placement, eye 1.6 above it, or the
-/// bounds centre when the archive has no Player1.
+/// Player1's placement, 1.6 above it, or the bounds centre. The browser session
+/// replaces this with Bond's eye when [`crate::foot::OnFoot`] has a spawn.
 pub fn camera(scene: &Scene) -> crate::Camera {
     super::start_camera(scene)
 }
@@ -37,17 +45,8 @@ pub fn summary(scene: &Scene) -> String {
         .sum();
     let geom = scene.vertices.len() * std::mem::size_of::<scene::Vertex>()
         + scene.indices.len() * std::mem::size_of::<u32>();
-    let start = match scene.start {
-        Some((p, yaw)) => format!(
-            "camera {:.2} {:.2} {:.2} yaw {yaw:.3}",
-            p[0],
-            p[1] + 1.6,
-            p[2]
-        ),
-        None => "camera (no Player1)".to_string(),
-    };
     format!(
-        "vertices {}\nindices {}\nmaterials {}\ntextures {}\ntexture bytes {tex_bytes}\ngeometry bytes {geom}\n{start}\nskinned actors skipped",
+        "vertices {}\nindices {}\nmaterials {}\ntextures {}\ntexture bytes {tex_bytes}\ngeometry bytes {geom}\nskinned actors skipped",
         scene.vertices.len(),
         scene.indices.len(),
         scene.materials.len(),
@@ -59,12 +58,19 @@ pub fn summary(scene: &Scene) -> String {
 mod tests {
     use super::*;
 
+    fn archive_error(bytes: &[u8]) -> String {
+        match load_archive(bytes) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("a non-archive parsed as a scene"),
+        }
+    }
+
     #[test]
     fn a_non_archive_is_not_a_fly_level() {
-        let err = load_archive(b"not a level").unwrap_err().to_string();
+        let err = archive_error(b"not a level");
         assert!(err.contains("level archive"), "{err}");
         // Sister: an empty buffer is not a successful scene either.
-        let empty = load_archive(&[]).unwrap_err().to_string();
+        let empty = archive_error(&[]);
         assert!(empty.contains("level archive"), "{empty}");
         assert_ne!(err, "ok");
     }
