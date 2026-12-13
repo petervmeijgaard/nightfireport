@@ -33,6 +33,7 @@ const have = document.getElementById('nf-disc-have');
 const progressEl = document.getElementById('nf-disc-progress');
 const bar = document.getElementById('nf-disc-bar');
 const listing = document.getElementById('nf-listing');
+const footEl = document.getElementById('nf-foot');
 const errEl = document.getElementById('nf-disc-error');
 
 let worker;
@@ -161,6 +162,7 @@ function bindFly() {
     setBusy(true);
     errEl.textContent = '';
     listing.textContent = '';
+    footEl.textContent = '';
     progressEl.textContent = `Loading ${levelSelect.value}…`;
     discState('loading');
     worker.postMessage({ op: 'load-level', level: levelSelect.value });
@@ -412,6 +414,10 @@ function onWorkerMessage(event) {
     }
   }
   if (data.status && !data.loading) note(data.status);
+  if (data.op === 'foot') {
+    footEl.textContent = data.line || '';
+    return;
+  }
   if (data.op === 'progress') {
     showProgress(data.written, data.total);
     return;
@@ -430,7 +436,7 @@ function onWorkerMessage(event) {
     }
     errEl.textContent = '';
     listing.textContent = data.report || '';
-    have.textContent = 'Level loaded. Click the view, then WASD and the mouse.';
+    have.textContent = 'Level loaded. The camera is at Bond\'s eye. Click the view, then WASD and the mouse to fly.';
     useBtn.hidden = true;
     loadBtn.hidden = false;
     discState('level');
@@ -466,6 +472,7 @@ function bindDisc() {
     setBusy(true);
     errEl.textContent = '';
     listing.textContent = '';
+    footEl.textContent = '';
     progressEl.textContent = 'Reading the disc…';
     discState('reading');
     worker.postMessage({ op: 'inspect' });

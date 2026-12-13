@@ -44,6 +44,22 @@ test('backend probe prefers WebGPU and falls back to WebGL2', async () => {
   assert.equal(await chooseBackend({ requestAdapter: async () => { throw new Error('denied'); } }), 'webgl');
 });
 
+test('the level page shows Bond\'s spawn and the ground probe', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="nf-foot"/);
+  assert.match(html, /id="nf-fly-help"/);
+  assert.match(html, /spawns Bond/);
+  assert.match(html, /free-fly/);
+  const worker = readFileSync(new URL('../worker.js', import.meta.url), 'utf8');
+  assert.match(worker, /session\.readout\(\)/);
+  assert.match(worker, /op: 'foot'/);
+  const shell = readFileSync(new URL('../shell.js', import.meta.url), 'utf8');
+  assert.match(shell, /data\.op === 'foot'/);
+  // Sister: this page does not claim the walk, and the probe message is not the disc copy.
+  assert.doesNotMatch(html, /WASD walks/);
+  assert.doesNotMatch(worker, /op: 'foot', written/);
+});
+
 test('the page has a canvas and loads the shell', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(html, /id="nf-canvas"/);

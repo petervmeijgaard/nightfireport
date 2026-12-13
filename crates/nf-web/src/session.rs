@@ -1,5 +1,6 @@
 //! The worker's canvas: a clear until a level is loaded, then the static world
-//! with a free-fly camera.
+//! with a free-fly camera. The load also builds the collision world and spawns
+//! Bond; the camera starts at his eye and Bond is not stepped.
 //!
 //! WebGL2 stays on the clear. The level shader uses storage buffers, and this
 //! build does not carry a second renderer for that backend.
@@ -28,6 +29,9 @@ struct FlyView {
     renderer: nf_view::gpu::Renderer,
     cam: nf_view::Camera,
     fly: FlyCam,
+    /// Spawned player and the static collision world. The frame loop does not
+    /// tick this. [`Session::readout`] probes it.
+    foot: nf_view::foot::OnFoot,
     mirror: bool,
     ticks: f64,
 }
@@ -98,14 +102,15 @@ impl Session {
             let t0 = web_time::Instant::now();
             let loaded = read_files_bin_named(&disc, name).map_err(js_err)?;
             let read_s = t0.elapsed().as_secs_f64();
-            let t1 = web_time::Instant::now();
-            let scene = nf_view::fly::load_archive(&loaded.bytes).map_err(js_err)?;
-            let scene_s = t1.elapsed().as_secs_f64();
+            let level = nf_view::fly::parse_level(&loaded.bytes).map_err(js_err)?;
             let level_name = loaded.name.clone();
             let entry_bytes = loaded.entry_bytes;
             let files_bin_bytes = loaded.files_bin_bytes;
             let index_bytes = loaded.index_bytes;
             drop(loaded);
+            let t1 = web_time::Instant::now();
+            let scene = nf_view::fly::scene_from_level(&level);
+            let scene_s = t1.elapsed().as_secs_f64();
             let limits = self.world.borrow().gpu.device.limits();
             let vbytes = scene.vertices.len() * std::mem::size_of::<nf_view::scene::Vertex>();
             if vbytes as u64 > limits.max_buffer_size {
@@ -133,12 +138,8 @@ impl Session {
                 )));
             }
             let text = nf_view::fly::summary(&scene);
-            let cam = nf_view::fly::camera(&scene);
-            let fly = FlyCam {
-                pos: [cam.pos.x, cam.pos.y, cam.pos.z],
-                yaw: cam.yaw,
-                pitch: cam.pitch,
-            };
+            let player1 = scene.start;
+            let mut cam = nf_view::fly::camera(&scene);
             let mirror = scene.mirror_x;
             self.world.borrow_mut().view = None;
             let t2 = web_time::Instant::now();
@@ -155,15 +156,35 @@ impl Session {
             };
             let gpu_s = t2.elapsed().as_secs_f64();
             drop(scene);
+            let t3 = web_time::Instant::now();
+            let foot = nf_view::foot::OnFoot::from_level(&level, player1);
+            let collision_s = t3.elapsed().as_secs_f64();
+            drop(level);
+            let eye = foot.eye_pose();
+            let ground = eye.and_then(|e| foot.ground_below(e.pos));
+            if let Some(eye) = eye {
+                cam.pos.x = eye.pos[0];
+                cam.pos.y = eye.pos[1];
+                cam.pos.z = eye.pos[2];
+                cam.yaw = eye.yaw;
+                cam.pitch = eye.pitch;
+            }
+            let fly = FlyCam {
+                pos: [cam.pos.x, cam.pos.y, cam.pos.z],
+                yaw: cam.yaw,
+                pitch: cam.pitch,
+            };
+            let bond_text = foot.report(ground);
             self.world.borrow_mut().view = Some(FlyView {
                 renderer,
                 cam,
                 fly,
+                foot,
                 mirror,
                 ticks: 0.0,
             });
             Ok(format!(
-                "level {}\nFILES.BIN entry {} bytes of {}\nACTION.ELF {} bytes (the file index)\nread {read_s:.2}s\nscene {scene_s:.2}s\ngpu upload {gpu_s:.2}s\n{text}",
+                "level {}\nFILES.BIN entry {} bytes of {}\nACTION.ELF {} bytes (the file index)\nread {read_s:.2}s\nscene {scene_s:.2}s\ncollision {collision_s:.2}s\ngpu upload {gpu_s:.2}s\n{text}\n{bond_text}",
                 level_name, entry_bytes, files_bin_bytes, index_bytes
             ))
         })();
@@ -179,6 +200,17 @@ impl Session {
         world.gpu.config.height = height;
         world.gpu.surface.configure(&world.gpu.device, &world.gpu.config);
         world.depth = nf_view::gpu::depth_view(&world.gpu.device, width, height);
+    }
+
+    /// Free-fly camera position and the ground straight under it. Empty until
+    /// a level is loaded. The page polls this; it does not step Bond.
+    pub fn readout(&self) -> String {
+        let world = self.world.borrow();
+        let Some(view) = world.view.as_ref() else {
+            return String::new();
+        };
+        let ground = view.foot.ground_below(view.fly.pos);
+        nf_view::foot::live_line(view.fly.pos, ground)
     }
 
     /// `keys` replaces the held set. Mouse deltas add until the next frame.
@@ -209,6 +241,9 @@ impl Session {
             let _ = world.gpu.frame();
             return;
         };
+        // Bond stays at the spawn. The next step accumulates `dt` to a fixed
+        // 1/60 s, calls `view.foot.tick` with the game's `Input`, and copies
+        // `view.foot.eye_pose()` into `view.cam` instead of `view.fly`.
         fly::step(&mut view.fly, keys, dx, dy, dt);
         view.cam.pos.x = view.fly.pos[0];
         view.cam.pos.y = view.fly.pos[1];
