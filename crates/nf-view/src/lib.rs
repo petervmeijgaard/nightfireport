@@ -19,6 +19,7 @@
 
 pub mod gpu;
 pub mod fly;
+pub mod foot;
 #[cfg(feature = "gamepad")]
 pub mod gamepad;
 pub mod dev;

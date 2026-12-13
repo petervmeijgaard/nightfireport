@@ -1763,6 +1763,14 @@ impl CollisionWorld {
 
     pub fn triangle_count(&self) -> usize { self.stat.tris.len() }
 
+    /// Stored plane records on the static set. `push_kept` writes one per triangle,
+    /// and `set_tail_planes` overwrites that tail with the level's stored planes,
+    /// so the length stays the triangle count.
+    pub fn plane_count(&self) -> usize { self.stat.planes.len() }
+
+    /// Triangles in the glist-flag 0x1000 set. Rays hit them; the actor capsule skips them.
+    pub fn missile_triangle_count(&self) -> usize { self.missile.tris.len() }
+
     /// Every static triangle whose object's box meets `lo`..`hi`, in stored winding order (the [D]
     /// evidence path: the game's plane is the stored normal = +cross(v1−v0, v2−v0), so the winding's
     /// direction IS the game's facing — `Intersect_RayGeom` 0x10a8c8 skips `n·dir >= 0`).
