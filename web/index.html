@@ -16,7 +16,7 @@
       padding: 12px 14px; background: rgba(0, 0, 0, 0.72); border: 1px solid #456;
     }
     #nf-disc.nf-drop { outline: 2px solid #9cf; }
-    #nf-listing { white-space: pre-wrap; font: 12px/1.35 ui-monospace, monospace; margin: 8px 0 0; }
+    #nf-listing, #nf-foot { white-space: pre-wrap; font: 12px/1.35 ui-monospace, monospace; margin: 8px 0 0; }
     #nf-disc-error { color: #f99; }
     button, label.nf-pick {
       display: inline-block; margin: 0 8px 8px 0; padding: 4px 10px;
@@ -46,10 +46,11 @@
       <label>Level <select id="nf-level"></select></label>
       <button id="nf-load" type="button" hidden>Load level</button>
     </p>
-    <p id="nf-fly-help">07000005 is the castle approach, the port's test level. The view is static geometry. Click it, then WASD to fly, the mouse to look, Space and Ctrl for up and down, Shift to move faster. This level view needs WebGPU.</p>
+    <p id="nf-fly-help">07000005 is the castle approach, the port's test level. Loading it builds the collision world and spawns Bond at the level's start. The camera stays free-fly and starts at Bond's eye. Click the view, then WASD to fly, the mouse to look, Space and Ctrl for up and down, Shift to move faster. The lines below the listing are the spawn and a ground probe. This level view needs WebGPU.</p>
     <p>Or drop an .iso on this page. The copy stays in this browser.</p>
     <p id="nf-disc-error"></p>
     <pre id="nf-listing"></pre>
+    <pre id="nf-foot"></pre>
   </div>
   <p id="nf-status">starting</p>
   <script type="module" src="./shell.js"></script>
