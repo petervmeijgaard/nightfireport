@@ -5,6 +5,9 @@ decomp of the disc's ELFs as the behaviour reference), identical behaviour with 
 first-class mouse & keyboard. Model: rerac (Ratchet & Clank 1, Rust); methodology lessons in
 `docs/research/native-port-methodology.md`.
 
+End goal, accepted 2026-12-14: the full single-player campaign. The on-foot campaign comes first, then the
+driving levels. Multiplayer is a separate later project. Terms: `GLOSSARY.md`. Decisions: `docs/adr/`.
+
 ## What we are porting (measured, docs/build-identity.md)
 
 Two engines, one disc:
@@ -31,6 +34,37 @@ Two engines, one disc:
 - Phase 6 (polish): widescreen, high refresh with interpolation, and optional gamepad support exist; rebinding,
   rumble and accessibility do not.
 - Open work: docs/GAPS.md; open questions: docs/UNKNOWNS.md.
+
+## Targets
+
+Desktop Chrome and Edge, with WebGPU. Safari and Firefox are best-effort. No mobile. WebGL2 only when it is
+asked for.
+
+## Hosting
+
+Local use by the owner for now. Public hosting is a later deliberate decision. The site never serves game data.
+Players bring their own disc.
+
+## Budget
+
+Steady 60 fps at native resolution in Chrome on the owner's MacBook Pro. The release wasm stays under about
+15 MB (about 7 MB now, *measured* in docs/web-port.md). Each pull request reports the frame rate and the
+release wasm size.
+
+## Milestones
+
+On-foot campaign first, then the driving levels. Multiplayer is a separate later project.
+
+Ordering for that campaign, accepted 2026-12-14:
+
+- Scripting (doors, triggers, objectives) comes before audio.
+- Audio is one milestone, **Audio and video**. It includes the pre-rendered FMV cut-scenes
+  (`MOVIES/30_FPS/*.PSS`, *measured* in "What we are porting").
+- Saves are the milestone immediately before the full playthrough. A save mirrors the game's own save points,
+  is stored in browser storage, and is never committed.
+- The full playthrough is the last on-foot milestone.
+
+The phases below are the native-port breakdown. They stay in that order.
 
 ## Phases
 
@@ -71,7 +105,9 @@ tools/              ghidra scripts, cross-check scripts, trace tools, release sc
 - Devices map to **game actions**, not fake pad bytes. Controller: reproduce the original pipeline exactly
   (dead zone 40, `MapAnalogStick` table read from the disc's ELF, axis snap, styles, ramps, `FRAME_RATE_MUL`).
 - Mouse look: raw deltas × sensitivity → yaw/pitch radians straight into the player's view angles; no dead zone,
-  no curve, no ramp, optional invert. Bindings in a config file (`config/bindings.toml`), rebindable.
+  no curve, no ramp, optional invert. Bindings live in a config file (`config/bindings.toml`).
+- Keyboard and mouse use standard PC-shooter bindings, with pointer lock in the browser. A gamepad follows the
+  PS2 layout. Rebinding comes later.
 - **D-001 (deviation):** auto-aim off by default when the mouse is the active aim device; configurable. Controller
   keeps the original difficulty-based behaviour.
 - **D-002 (decision, 2026-10-09):** no manual-aim mode with a mouse — the mouse aims directly (the L1 cursor box
@@ -94,3 +130,9 @@ See `CLAUDE.md` (evidence tags, docs first, ledgers, tests, cross-checks, licenc
 - Ghidra (`work/ghidra`, exports in `work/decomp/`), ghidra-mcp for interactive queries (G-009).
 - PCSX2 + PINE (port 28011) for live reads and traces; savestates stay local, never committed.
 - Community facts (no-licence projects: facts only): Raikaru/nightfire-engine docs, NightfireResearch (wiki CC BY 4.0).
+
+The browser is the primary place new systems are checked by hand. The native build has to keep compiling and
+keep passing its CI tests.
+
+Planned: opt-in replay tests (`NF_ISO=<path>`). They feed recorded input through the sim and compare positions
+and states against numbers from the native port or from PCSX2.
