@@ -70,3 +70,17 @@ environment variables: `NF_ISO` (the disc image), `NF_GHIDRA` / `NF_GHIDRA_TOOLS
   `ResetMap_LevelToLoad` path via PINE writes to emulated RAM); `tools/trace/drones_snapshot.py <ee.bin>` lists drones.
 - **Tools:** `cargo run --release -p nf-extract -- <cmd>` (see `crates/nf-extract/src/main.rs`);
   `NF_ISO=<iso> cargo test --release -p nf-formats --test disc_golden`.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in this repo's GitHub Issues, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` at the root plus `docs/adr/`. See `docs/agents/domain.md`.
