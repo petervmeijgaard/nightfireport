@@ -58,6 +58,7 @@ const KEY_BITS = {
   ControlRight: 32,
   ShiftLeft: 64,
   ShiftRight: 64,
+  KeyN: 128,
 };
 
 function note(text) {
@@ -436,7 +437,7 @@ function onWorkerMessage(event) {
     }
     errEl.textContent = '';
     listing.textContent = data.report || '';
-    have.textContent = 'Level loaded. The camera is at Bond\'s eye. Click the view, then WASD and the mouse to fly.';
+    have.textContent = 'Level loaded. Click the view, then WASD to walk, mouse to look, Space to jump, Ctrl to crouch, N to toggle free-fly.';
     useBtn.hidden = true;
     loadBtn.hidden = false;
     discState('level');

@@ -1,6 +1,6 @@
 //! The worker's canvas: a clear until a level is loaded, then the static world
-//! with a free-fly camera. The load also builds the collision world and spawns
-//! Bond; the camera starts at his eye and Bond is not stepped.
+//! with Bond on foot. The load builds the collision world and spawns him; the
+//! frame loop steps him at 60 Hz. N toggles the free-fly camera.
 //!
 //! WebGL2 stays on the clear. The level shader uses storage buffers, and this
 //! build does not carry a second renderer for that backend.
@@ -11,7 +11,7 @@
 //! cell is borrowed does not make the next `set_input` trap as well. The
 //! worker still stops its frame loop on the first panic.
 
-use crate::fly::{self, FlyCam};
+use crate::fly;
 use crate::gpu::{self, Gpu};
 use crate::opfs::OpfsFile;
 use nf_formats::disc::read_files_bin_named;
@@ -28,12 +28,8 @@ fn js_err(e: impl std::fmt::Display) -> JsValue {
 struct FlyView {
     renderer: nf_view::gpu::Renderer,
     cam: nf_view::Camera,
-    fly: FlyCam,
-    /// Spawned player and the static collision world. The frame loop does not
-    /// tick this. [`Session::readout`] probes it.
-    foot: nf_view::foot::OnFoot,
+    play: nf_view::foot::Play,
     mirror: bool,
-    ticks: f64,
 }
 
 struct World {
@@ -169,19 +165,19 @@ impl Session {
                 cam.yaw = eye.yaw;
                 cam.pitch = eye.pitch;
             }
-            let fly = FlyCam {
-                pos: [cam.pos.x, cam.pos.y, cam.pos.z],
-                yaw: cam.yaw,
-                pitch: cam.pitch,
-            };
-            let bond_text = foot.report(ground);
+            let mut play = nf_view::foot::Play::new(foot);
+            play.seed_camera([cam.pos.x, cam.pos.y, cam.pos.z], cam.yaw, cam.pitch);
+            cam.pos.x = play.cam_pos[0];
+            cam.pos.y = play.cam_pos[1];
+            cam.pos.z = play.cam_pos[2];
+            cam.yaw = play.cam_yaw;
+            cam.pitch = play.cam_pitch;
+            let bond_text = play.foot.report(ground);
             self.world.borrow_mut().view = Some(FlyView {
                 renderer,
                 cam,
-                fly,
-                foot,
+                play,
                 mirror,
-                ticks: 0.0,
             });
             Ok(format!(
                 "level {}\nFILES.BIN entry {} bytes of {}\nACTION.ELF {} bytes (the file index)\nread {read_s:.2}s\nscene {scene_s:.2}s\ncollision {collision_s:.2}s\ngpu upload {gpu_s:.2}s\n{text}\n{bond_text}",
@@ -202,15 +198,15 @@ impl Session {
         world.depth = nf_view::gpu::depth_view(&world.gpu.device, width, height);
     }
 
-    /// Free-fly camera position and the ground straight under it. Empty until
-    /// a level is loaded. The page polls this; it does not step Bond.
+    /// View camera position and the ground straight under it. Empty until
+    /// a level is loaded. The page polls this; the frame loop steps Bond.
     pub fn readout(&self) -> String {
         let world = self.world.borrow();
         let Some(view) = world.view.as_ref() else {
             return String::new();
         };
-        let ground = view.foot.ground_below(view.fly.pos);
-        nf_view::foot::live_line(view.fly.pos, ground)
+        let ground = view.play.foot.ground_below(view.play.cam_pos);
+        nf_view::foot::live_line(view.play.cam_pos, ground)
     }
 
     /// `keys` replaces the held set. Mouse deltas add until the next frame.
@@ -241,20 +237,16 @@ impl Session {
             let _ = world.gpu.frame();
             return;
         };
-        // Bond stays at the spawn. The next step accumulates `dt` to a fixed
-        // 1/60 s, calls `view.foot.tick` with the game's `Input`, and copies
-        // `view.foot.eye_pose()` into `view.cam` instead of `view.fly`.
-        fly::step(&mut view.fly, keys, dx, dy, dt);
-        view.cam.pos.x = view.fly.pos[0];
-        view.cam.pos.y = view.fly.pos[1];
-        view.cam.pos.z = view.fly.pos[2];
-        view.cam.yaw = view.fly.yaw;
-        view.cam.pitch = view.fly.pitch;
-        view.ticks += f64::from(dt) * 60.0;
+        view.play.frame(dt, keys, dx, dy);
+        view.cam.pos.x = view.play.cam_pos[0];
+        view.cam.pos.y = view.play.cam_pos[1];
+        view.cam.pos.z = view.play.cam_pos[2];
+        view.cam.yaw = view.play.cam_yaw;
+        view.cam.pitch = view.play.cam_pitch;
         let aspect = world.gpu.config.width as f32 / world.gpu.config.height.max(1) as f32;
         let (vp, vp_rot) = view.cam.view_proj_for(aspect, view.mirror);
         let eye = [view.cam.pos.x, view.cam.pos.y, view.cam.pos.z];
-        let ticks = view.ticks as u32;
+        let ticks = view.play.ticks();
         let swap = match world.gpu.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
