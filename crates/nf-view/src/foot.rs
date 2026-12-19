@@ -1,8 +1,9 @@
 //! Bond and the collision world for one loaded archive, plus the browser walk.
 //!
 //! The browser session builds [`OnFoot`] next to the static scene. [`Play`] then
-//! steps Bond at a fixed 60 Hz (`ticks_for_frame`) and copies [`OnFoot::eye_pose`]
-//! into the view camera. N toggles the free-fly camera; on-foot is the default.
+//! steps Bond at a fixed 60 Hz (`ticks_for_frame`) and draws the camera between
+//! the previous tick's eye pose and the current one, using the accumulator's
+//! fractional remainder. N toggles the free-fly camera; on-foot is the default.
 //!
 //! The spawn is the native cold load ([M] `Player_Start` 0x190fd0, `Player_Init`
 //! 0x1910f8): [`nf_game::player::pick_start`] on the main map's registered starts,
@@ -168,6 +169,20 @@ const FLY_SPEED: f32 = 8.0;
 const FLY_FAST: f32 = 40.0;
 const FLY_PITCH: f32 = 1.55;
 
+/// Blend two eye poses. Position and pitch are linear. Yaw takes the short arc
+/// so a turn across ±π does not spin the long way (`lerp_yaw`, G-043).
+pub fn lerp_eye(a: EyePose, b: EyePose, t: f32) -> EyePose {
+    EyePose {
+        pos: [
+            a.pos[0] + (b.pos[0] - a.pos[0]) * t,
+            a.pos[1] + (b.pos[1] - a.pos[1]) * t,
+            a.pos[2] + (b.pos[2] - a.pos[2]) * t,
+        ],
+        yaw: crate::lerp_yaw(a.yaw, b.yaw, t),
+        pitch: a.pitch + (b.pitch - a.pitch) * t,
+    }
+}
+
 /// One loaded level's walk: Bond, the collision world, the view camera, and the
 /// 60 Hz clock. On-foot is the default. N toggles free-fly.
 pub struct Play {
@@ -183,7 +198,15 @@ pub struct Play {
     pending_crouch: bool,
     turn: f32,
     look: f32,
+    prev_eye: EyePose,
+    curr_eye: EyePose,
 }
+
+const ORIGIN_EYE: EyePose = EyePose {
+    pos: [0.0; 3],
+    yaw: 0.0,
+    pitch: 0.0,
+};
 
 impl Play {
     /// Seed the camera from Bond's eye. A missing spawn leaves the camera at the
@@ -202,18 +225,27 @@ impl Play {
             pending_crouch: false,
             turn: 0.0,
             look: 0.0,
+            prev_eye: ORIGIN_EYE,
+            curr_eye: ORIGIN_EYE,
         };
-        play.sync_cam_from_eye();
+        play.snap_cam_from_eye();
         play
     }
 
     /// Place the camera when there is no spawn (the scene's start camera).
     pub fn seed_camera(&mut self, pos: [f32; 3], yaw: f32, pitch: f32) {
         if self.foot.eye_pose().is_none() {
-            self.cam_pos = pos;
-            self.cam_yaw = yaw;
-            self.cam_pitch = pitch;
+            let pose = EyePose { pos, yaw, pitch };
+            self.prev_eye = pose;
+            self.curr_eye = pose;
+            self.apply_pose(pose);
         }
+    }
+
+    /// Accumulator remainder in `[0, 1)`. The rendered on-foot camera sits this
+    /// far from the previous tick's eye toward the current tick's eye.
+    pub fn alpha(&self) -> f32 {
+        (self.anim_time - self.anim_time.floor()) as f32
     }
 
     /// Whole 60 Hz ticks actually run. Capped ticks are dropped, matching
@@ -264,9 +296,10 @@ impl Play {
         for _ in 0..n {
             let input = self.take_input(keys);
             self.foot.tick(&input);
+            self.capture_tick_eye();
         }
         self.ran_ticks = self.ran_ticks.saturating_add(n);
-        self.sync_cam_from_eye();
+        self.apply_interpolated_cam();
     }
 
     fn take_input(&mut self, keys: u32) -> nf_game::player::Input {
@@ -305,18 +338,44 @@ impl Play {
                 self.foot.bond.pitch = (pitch / std::f32::consts::FRAC_PI_2).clamp(-1.0, 1.0);
             }
             self.noclip = false;
-            self.sync_cam_from_eye();
+            self.snap_cam_from_eye();
         } else {
             self.noclip = true;
         }
     }
 
-    fn sync_cam_from_eye(&mut self) {
+    /// Previous tick pose becomes the current one, then the current pose is
+    /// Bond's eye after this tick.
+    fn capture_tick_eye(&mut self) {
         if let Some(eye) = self.foot.eye_pose() {
-            self.cam_pos = eye.pos;
-            self.cam_yaw = eye.yaw;
-            self.cam_pitch = eye.pitch;
+            self.prev_eye = self.curr_eye;
+            self.curr_eye = eye;
         }
+    }
+
+    /// Draw between the last two tick poses. Free-fly does not use this: that
+    /// camera already moves every rendered frame.
+    fn apply_interpolated_cam(&mut self) {
+        if self.foot.eye_pose().is_none() {
+            return;
+        }
+        self.apply_pose(lerp_eye(self.prev_eye, self.curr_eye, self.alpha()));
+    }
+
+    /// Spawn and free-fly return: previous and current are the same pose, so
+    /// the first drawn frame does not smear from a stale eye.
+    fn snap_cam_from_eye(&mut self) {
+        if let Some(eye) = self.foot.eye_pose() {
+            self.prev_eye = eye;
+            self.curr_eye = eye;
+            self.apply_pose(eye);
+        }
+    }
+
+    fn apply_pose(&mut self, pose: EyePose) {
+        self.cam_pos = pose.pos;
+        self.cam_yaw = pose.yaw;
+        self.cam_pitch = pose.pitch;
     }
 }
 
@@ -369,13 +428,33 @@ fn fly_drive(pos: &mut [f32; 3], yaw: f32, pitch: f32, keys: u32, dt: f32) {
     pos[2] += mv[2] * speed;
 }
 
-/// The live panel line: the view camera, and the ground straight under it.
-pub fn live_line(cam: [f32; 3], ground: Option<f32>) -> String {
+/// Compact live panel text: mode, camera pose, on-foot state, and the ground
+/// straight under the view camera.
+pub fn live_line(
+    noclip: bool,
+    cam: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+    grounded: bool,
+    crouched: bool,
+    ground: Option<f32>,
+) -> String {
+    let mode = if noclip { "free-fly" } else { "on foot" };
     let ground = match ground {
         Some(y) => format!("ground under camera {y:.3}"),
         None => "ground under camera none".to_string(),
     };
-    format!("camera {:.2} {:.2} {:.2}\n{ground}", cam[0], cam[1], cam[2])
+    let pose = format!(
+        "{mode}  {:.2} {:.2} {:.2}  yaw {yaw:.3}  pitch {pitch:.3}",
+        cam[0], cam[1], cam[2]
+    );
+    if noclip {
+        format!("{pose}\n{ground}")
+    } else {
+        let air = if grounded { "grounded" } else { "airborne" };
+        let stance = if crouched { "crouched" } else { "standing" };
+        format!("{pose}\n{air}  {stance}\n{ground}")
+    }
 }
 
 /// `Player_Start` + the level-load `Player_Init` stand-in. `channels` all off
@@ -611,9 +690,12 @@ mod tests {
         assert!(!text.contains("triangles 0"));
         assert!(!none.contains("triangles 2"));
         assert_ne!(empty.world.plane_count(), foot.world.plane_count());
-        let hit = live_line([1.0, 2.0, 3.0], Some(0.5));
-        let miss = live_line([1.0, 2.0, 3.0], None);
-        assert!(hit.contains("camera 1.00 2.00 3.00"));
+        let hit = live_line(false, [1.0, 2.0, 3.0], 0.5, -0.25, true, false, Some(0.5));
+        let miss = live_line(false, [1.0, 2.0, 3.0], 0.5, -0.25, true, false, None);
+        assert!(hit.contains("on foot  1.00 2.00 3.00"));
+        assert!(hit.contains("yaw 0.500"));
+        assert!(hit.contains("pitch -0.250"));
+        assert!(hit.contains("grounded  standing"));
         assert!(hit.contains("ground under camera 0.500"));
         assert!(miss.contains("ground under camera none"));
         assert_ne!(hit, miss);
@@ -705,7 +787,11 @@ mod tests {
             "W should walk forward: {:?}",
             play.foot.bond.pos
         );
-        assert!((play.cam_pos[2] - play.foot.bond.head()[2]).abs() < 1e-4);
+        // 60 Hz frames leave alpha at 0, so the camera is the previous tick
+        // (one tick behind, the native interpolator's remainder scheme).
+        assert!(play.alpha() < 1e-4, "alpha {}", play.alpha());
+        assert!((play.cam_pos[2] - play.prev_eye.pos[2]).abs() < 1e-4);
+        assert!((play.cam_pos[2] - play.foot.bond.head()[2]).abs() < 0.2);
         let mut idle = play_at_origin();
         settle(&mut idle);
         let idle_z = idle.foot.bond.pos[2];
@@ -792,7 +878,8 @@ mod tests {
         step_n(&mut walk, 30, KEY_W);
         assert!(!walk.noclip);
         assert!(walk.foot.bond.pos[2] > bond_z + 1.0);
-        assert!((walk.cam_pos[1] - walk.foot.bond.head()[1]).abs() < 1e-3);
+        assert!((walk.cam_pos[1] - walk.prev_eye.pos[1]).abs() < 1e-3);
+        assert!((walk.cam_pos[1] - walk.foot.bond.head()[1]).abs() < 0.05);
         assert_ne!(play.noclip, true);
     }
 
@@ -803,12 +890,197 @@ mod tests {
         let yaw0 = play.foot.bond.yaw;
         play.frame(1.0 / 60.0, 0, 1.0 / crate::MOUSE_SENSITIVITY, 0.0);
         assert!((play.foot.bond.yaw - (yaw0 - 1.0)).abs() < 1e-4, "{}", play.foot.bond.yaw);
-        // Sister: a zero mouse does not turn, and the camera yaw matches Bond.
+        // Sister: a zero mouse does not turn. At alpha 0 the camera is the
+        // previous tick, so it still shows the yaw from before this look.
         let mut still = play_at_origin();
         settle(&mut still);
         still.frame(1.0 / 60.0, 0, 0.0, 0.0);
         assert!((still.foot.bond.yaw - yaw0).abs() < 1e-5);
         assert_ne!(play.foot.bond.yaw, still.foot.bond.yaw);
-        assert!((play.cam_yaw - play.foot.bond.yaw).abs() < 1e-5);
+        assert!(play.alpha() < 1e-4, "alpha {}", play.alpha());
+        assert!((play.cam_yaw - play.prev_eye.yaw).abs() < 1e-5);
+        assert!((play.cam_yaw - yaw0).abs() < 1e-4, "{}", play.cam_yaw);
+        assert!((play.curr_eye.yaw - play.foot.bond.yaw).abs() < 1e-5);
+        play.frame(1.0 / 120.0, 0, 0.0, 0.0);
+        assert!((play.alpha() - 0.5).abs() < 1e-3, "alpha {}", play.alpha());
+        let mid_yaw = crate::lerp_yaw(play.prev_eye.yaw, play.curr_eye.yaw, play.alpha());
+        assert!((play.cam_yaw - mid_yaw).abs() < 1e-5);
+        assert!((play.cam_yaw - play.foot.bond.yaw).abs() > 0.1);
+    }
+
+    fn pose(pos: [f32; 3], yaw: f32, pitch: f32) -> EyePose {
+        EyePose { pos, yaw, pitch }
+    }
+
+    fn near_pose(a: EyePose, b: EyePose, tol: f32) -> bool {
+        (a.pos[0] - b.pos[0]).abs() < tol
+            && (a.pos[1] - b.pos[1]).abs() < tol
+            && (a.pos[2] - b.pos[2]).abs() < tol
+            && (a.yaw - b.yaw).abs() < tol
+            && (a.pitch - b.pitch).abs() < tol
+    }
+
+    fn cam_pose(play: &Play) -> EyePose {
+        EyePose {
+            pos: play.cam_pos,
+            yaw: play.cam_yaw,
+            pitch: play.cam_pitch,
+        }
+    }
+
+    #[test]
+    fn lerp_eye_hits_the_ends_and_the_middle() {
+        let a = pose([0.0, 1.0, 2.0], 0.2, -0.4);
+        let b = pose([4.0, 5.0, 8.0], 0.6, 0.4);
+        let at0 = lerp_eye(a, b, 0.0);
+        let mid = lerp_eye(a, b, 0.5);
+        let near1 = lerp_eye(a, b, 0.999);
+        assert!(near_pose(at0, a, 1e-6), "{at0:?}");
+        assert!((mid.pos[0] - 2.0).abs() < 1e-6);
+        assert!((mid.pos[1] - 3.0).abs() < 1e-6);
+        assert!((mid.pos[2] - 5.0).abs() < 1e-6);
+        assert!((mid.yaw - 0.4).abs() < 1e-6);
+        assert!((mid.pitch - 0.0).abs() < 1e-6);
+        assert!((near1.pos[0] - 3.996).abs() < 1e-5);
+        assert!((near1.yaw - 0.5996).abs() < 1e-5);
+        assert!((near1.pitch - 0.3992).abs() < 1e-5);
+        // Sister: the midpoint is neither end, and a linear yaw is not the wrap case below.
+        assert!(!near_pose(mid, a, 1e-3));
+        assert!(!near_pose(mid, b, 1e-3));
+        assert!(!near_pose(near1, a, 1e-3));
+        assert!((near1.pos[0] - b.pos[0]).abs() > 1e-4);
+    }
+
+    #[test]
+    fn lerp_eye_yaw_takes_the_short_arc_across_pi() {
+        let a = pose([0.0; 3], 3.0, 0.0);
+        let b = pose([0.0; 3], -3.0, 0.0);
+        let mid = lerp_eye(a, b, 0.5);
+        let short = crate::lerp_yaw(3.0, -3.0, 0.5);
+        let long: f32 = 3.0 + (-3.0 - 3.0) * 0.5;
+        assert!((mid.yaw - short).abs() < 1e-6, "{}", mid.yaw);
+        assert!((mid.yaw - std::f32::consts::PI).abs() < 0.05, "{}", mid.yaw);
+        // Sister: a plain lerp of the raw angles walks through 0, the long way.
+        assert!((long - 0.0).abs() < 1e-6);
+        assert!((mid.yaw - long).abs() > 1.0, "short {} long {long}", mid.yaw);
+        let other = lerp_eye(b, a, 0.5);
+        assert!((other.yaw + std::f32::consts::PI).abs() < 0.05, "{}", other.yaw);
+        assert!((other.yaw - 0.0).abs() > 1.0);
+    }
+
+    #[test]
+    fn spawn_snaps_previous_and_current_to_the_eye() {
+        let play = play_at_origin();
+        let eye = play.foot.eye_pose().expect("spawned");
+        assert!(near_pose(play.prev_eye, eye, 1e-6));
+        assert!(near_pose(play.curr_eye, eye, 1e-6));
+        assert!(near_pose(cam_pose(&play), eye, 1e-6));
+        assert_eq!(play.alpha(), 0.0);
+        // Sister: a camera left at the origin would not match this spawn eye.
+        assert!((play.cam_pos[1] - 0.0).abs() > 0.5, "{:?}", play.cam_pos);
+        assert_ne!(play.prev_eye.pos, [0.0; 3]);
+    }
+
+    #[test]
+    fn a_half_frame_draws_halfway_and_near_one_draws_near_the_current_tick() {
+        let mut play = play_at_origin();
+        settle(&mut play);
+        step_n(&mut play, 20, KEY_W);
+        play.frame(1.0 / 60.0, KEY_W, 0.0, 0.0);
+        assert!(play.alpha() < 1e-4, "alpha {}", play.alpha());
+        let prev = play.prev_eye;
+        let curr = play.curr_eye;
+        assert!(
+            (curr.pos[2] - prev.pos[2]).abs() > 0.01,
+            "walk should separate the ticks: {prev:?} {curr:?}"
+        );
+        assert!(near_pose(cam_pose(&play), prev, 1e-3));
+
+        let ticks_before = play.ticks();
+        play.frame(1.0 / 120.0, KEY_W, 0.0, 0.0);
+        assert_eq!(play.ticks(), ticks_before, "half a tick is not a whole tick");
+        assert!((play.alpha() - 0.5).abs() < 1e-3, "alpha {}", play.alpha());
+        let mid = lerp_eye(play.prev_eye, play.curr_eye, play.alpha());
+        assert!(near_pose(cam_pose(&play), mid, 1e-4), "{:?} vs {mid:?}", cam_pose(&play));
+        // Sister: halfway is not the current tick, and not the previous one.
+        assert!(!near_pose(cam_pose(&play), play.curr_eye, 1e-3));
+        assert!(!near_pose(cam_pose(&play), play.prev_eye, 1e-3));
+
+        play.frame(0.49 / 60.0, KEY_W, 0.0, 0.0);
+        assert!(play.alpha() > 0.98 && play.alpha() < 1.0, "alpha {}", play.alpha());
+        let almost = lerp_eye(play.prev_eye, play.curr_eye, play.alpha());
+        assert!(near_pose(cam_pose(&play), almost, 1e-4));
+        assert!(near_pose(cam_pose(&play), play.curr_eye, 0.01));
+        // Sister: near-1 is still short of the current tick, and far from alpha 0.
+        assert!(!near_pose(cam_pose(&play), play.curr_eye, 1e-5));
+        assert!((play.alpha() - 0.0).abs() > 0.5);
+        assert_eq!(play.prev_eye, prev);
+        assert_eq!(play.curr_eye, curr);
+    }
+
+    #[test]
+    fn returning_from_free_fly_snaps_the_eye_bracket() {
+        let mut play = play_at_origin();
+        settle(&mut play);
+        step_n(&mut play, 10, KEY_W);
+        let bond_z = play.foot.bond.pos[2];
+        play.frame(1.0 / 60.0, KEY_N, 0.0, 0.0);
+        assert!(play.noclip);
+        play.frame(1.0, KEY_W, 0.0, 0.0);
+        let flown = play.cam_pos;
+        play.frame(1.0 / 60.0, 0, 0.0, 0.0);
+        play.frame(0.0, KEY_N, 0.0, 0.0);
+        assert!(!play.noclip);
+        let eye = play.foot.eye_pose().expect("spawned");
+        assert!(near_pose(play.prev_eye, eye, 1e-5), "{:?} vs {eye:?}", play.prev_eye);
+        assert!(near_pose(play.curr_eye, eye, 1e-5));
+        assert!(near_pose(cam_pose(&play), eye, 1e-5));
+        // Sister: the fly camera left Bond behind, and a stale on-foot bracket
+        // would still hold the pre-fly pose.
+        assert!((flown[2] - bond_z).abs() > 1.0, "flown {flown:?} bond_z {bond_z}");
+        assert!((eye.pos[2] - bond_z).abs() > 1.0, "stood {eye:?} bond_z {bond_z}");
+        play.frame(1.0 / 120.0, 0, 0.0, 0.0);
+        assert!(near_pose(cam_pose(&play), play.curr_eye, 0.05));
+        assert_eq!(play.prev_eye.pos[2], eye.pos[2]);
+    }
+
+    #[test]
+    fn the_live_readout_names_mode_pose_and_stance() {
+        let foot = live_line(
+            false,
+            [104.95, 25.82, 108.83],
+            -2.147,
+            0.0,
+            true,
+            false,
+            Some(24.963),
+        );
+        assert!(foot.contains("on foot  104.95 25.82 108.83"), "{foot}");
+        assert!(foot.contains("yaw -2.147"), "{foot}");
+        assert!(foot.contains("pitch 0.000"), "{foot}");
+        assert!(foot.contains("grounded  standing"), "{foot}");
+        assert!(foot.contains("ground under camera 24.963"), "{foot}");
+
+        let jump = live_line(false, [104.95, 26.40, 108.83], -2.147, 0.1, false, false, Some(24.963));
+        assert!(jump.contains("airborne  standing"), "{jump}");
+        let crouch = live_line(false, [104.95, 25.37, 108.83], -2.147, 0.0, true, true, Some(24.963));
+        assert!(crouch.contains("grounded  crouched"), "{crouch}");
+
+        let fly = live_line(true, [110.00, 30.00, 100.00], 0.25, -0.1, true, false, None);
+        assert!(fly.contains("free-fly  110.00 30.00 100.00"), "{fly}");
+        assert!(fly.contains("yaw 0.250"), "{fly}");
+        assert!(fly.contains("pitch -0.100"), "{fly}");
+        assert!(fly.contains("ground under camera none"), "{fly}");
+        assert!(!fly.contains("grounded"), "{fly}");
+        assert!(!fly.contains("crouched"), "{fly}");
+
+        // Sister: on foot is not free-fly, grounded is not airborne, and a hit is not a miss.
+        assert_ne!(foot, fly);
+        assert_ne!(foot, jump);
+        assert_ne!(foot, crouch);
+        assert!(!foot.contains("free-fly"));
+        assert!(!foot.contains("airborne"));
+        assert!(!jump.contains("grounded  standing"));
+        assert!(!crouch.contains("standing"));
     }
 }

@@ -1,6 +1,7 @@
 //! The worker's canvas: a clear until a level is loaded, then the static world
 //! with Bond on foot. The load builds the collision world and spawns him; the
-//! frame loop steps him at 60 Hz. N toggles the free-fly camera.
+//! frame loop steps him at 60 Hz and draws the camera between those ticks.
+//! N toggles the free-fly camera.
 //!
 //! WebGL2 stays on the clear. The level shader uses storage buffers, and this
 //! build does not carry a second renderer for that backend.
@@ -206,7 +207,15 @@ impl Session {
             return String::new();
         };
         let ground = view.play.foot.ground_below(view.play.cam_pos);
-        nf_view::foot::live_line(view.play.cam_pos, ground)
+        nf_view::foot::live_line(
+            view.play.noclip,
+            view.play.cam_pos,
+            view.play.cam_yaw,
+            view.play.cam_pitch,
+            view.play.foot.bond.grounded,
+            view.play.foot.bond.crouched,
+            ground,
+        )
     }
 
     /// `keys` replaces the held set. Mouse deltas add until the next frame.

@@ -3,8 +3,9 @@
 A browser build of the clear-color shell, a disc image the user imports into
 origin-private storage, and one on-foot level drawn from that disc. Loading a
 level builds the game's collision world and spawns Bond at the picked start.
-The camera is first-person on foot. The frame loop steps Bond at a fixed 60 Hz.
-N toggles free-fly. No game bytes are in the repo.
+The camera is first-person on foot. The frame loop steps Bond at a fixed 60 Hz
+and draws the camera between those ticks. N toggles free-fly. No game bytes
+are in the repo.
 `nf-web` is not a default workspace member, so a normal `cargo build` still produces
 the native app and not the browser crate. The page calls `nf_view::foot` (`Bond`,
 `CollisionWorld::build`, `pick_start`, `Play::frame`). The launcher's
@@ -50,9 +51,10 @@ WASD then flies, Space and Ctrl move up and down, Shift is faster. The eye
 starts at Bond's head (`Bond::head`: the stood feet plus
 `(0, 0.7 − crouch drop, 0)`). The panel lists that spawn (feet, yaw, the
 placed position, the start index and gate), the static triangle and plane
-counts, and a ground probe under the view camera. Guards, weapons, and other
-skinned actors are not drawn. WebGL2 keeps the clear and the panel says the
-level needs WebGPU.
+counts, a live readout (mode, position, yaw, pitch, grounded or airborne,
+crouched), and a ground probe under the view camera. Guards, weapons, and
+other skinned actors are not drawn. WebGL2 keeps the clear and the panel
+says the level needs WebGPU.
 
 | URL | What it does |
 |---|---|
@@ -177,7 +179,7 @@ native shell or a protocol that has no browser equivalent.
 
 | Area | Where it stands | Browser approach | Effort |
 |---|---|---|---|
-| Window and frame loop (`nf-view`, winit) | The level view does not run the winit loop. The worker's `requestAnimationFrame` calls `Play::frame` and `Renderer::render` on the device `nf-web` creates. Keyboard and mouse are posted in from the page. The load spawns Bond; the frame loop ticks him at 60 Hz and copies `eye_pose` into the camera. Camera interpolation is the next step. | Keep the tick on that callback; do not tie it to the display rate. | Walking is in; interpolation and the live position readout are next |
+| Window and frame loop (`nf-view`, winit) | The level view does not run the winit loop. The worker's `requestAnimationFrame` calls `Play::frame` and `Renderer::render` on the device `nf-web` creates. Keyboard and mouse are posted in from the page. The load spawns Bond; the frame loop ticks him at 60 Hz and draws the camera between the last two eye poses. | Keep the tick on that callback; do not tie it to the display rate. | Walking, interpolation, and the live readout are in; the bind-pose body and Gamepad API are next |
 | Disc image | Import, `IsoImage::new`, and one archive read are in. The level path keeps the sync handle open and reads that archive only. | Optional later: HTTP range reads of a file the user hosts, the way Halo streams maps. | The static level is in; streaming a hosted image is later |
 | Saves and settings | `Profile::save_to_dir` / `load_file` and `Progress::save_to_file` use `std::fs`. | OPFS files next to the disc. The bytes (`encode` / `encode_save`) stay as they are. | Small |
 | Audio | The mixer is software and already sits behind cpal. cpal's wasm backend is WebAudio, and it typechecks. The null-mixer thread and the predecode thread panic if reached. | Construct the cpal host from the page (a user gesture is required to start audio). Replace the two `thread::spawn`s with a one-shot task or, if the predecode must stay parallel, wasm threads. Halo's separate `audio-worklet.js` is the model if cpal's host is not enough. | Medium |
@@ -220,9 +222,14 @@ sets the feet to the floor under the placement plus 1.1, then
 substate 8, p3 == 3 starts crouched with the 0.45 eye drop. With no kind-1
 start the native fallback stands at the Player1 placement and does not arm
 the settle. The camera is seeded from `OnFoot::eye_pose` and then follows
-that pose each on-foot frame. That pose is `Bond::head` and the sim pitch
-times π/2 (viewer radians; the sim stores pitch in units of π/2). At a
-normal spawn the pitch is 0. There is no interpolation between ticks yet.
+that pose. That pose is `Bond::head` and the sim pitch times π/2 (viewer
+radians; the sim stores pitch in units of π/2). At a normal spawn the pitch
+is 0. `Play` keeps the previous tick's eye and the current tick's eye.
+Each on-foot frame draws `lerp_eye` of those two poses by the 60 Hz
+accumulator's remainder `alpha` in `[0, 1)`: position and pitch linear, yaw
+on the short arc (`lerp_yaw`) so a turn across ±π does not spin. Spawn and
+free-fly return set previous = current, so the first drawn frame does not
+smear. Free-fly still moves the camera every rendered frame.
 
 The worker's `requestAnimationFrame` timestamp is the frame clock. `Play`
 accumulates `dt * 60` with `ticks_for_frame` (cap 4; capped ticks are
@@ -234,9 +241,13 @@ Free-fly keeps the previous fly speeds (8 units/s, 40 with Shift, Space
 and Ctrl up and down). Returning from free-fly stands Bond at the camera,
 matching the native viewer's N key.
 
-The ground line is `CollisionWorld::floor_below` from the view camera,
-depth 64. The same query, depth 10 from a point one unit above the placement,
-is what `stand_at` uses. The worker posts the line about twice a second.
+The live readout is mode (on foot or free-fly), the view camera's position,
+yaw and pitch, and while on foot whether Bond is grounded or airborne and
+whether he is crouched. The ground line is `CollisionWorld::floor_below`
+from the view camera, depth 64. The same query, depth 10 from a point one
+unit above the placement, is what `stand_at` uses. The worker posts that
+block every rendered frame. The string is short; the ground probe is one
+downward ray.
 
 Two open questions stay open. U-023: the yaw is the placement's rotation[1],
 and the start facing against PCSX2 is still unconfirmed. U-037: the root
@@ -263,18 +274,18 @@ the native upload stays packed. RGBA8 and `Depth32Float` are the formats the
 renderer already uses. Vertex and storage sizes are checked against the
 device limits before the upload.
 
-A debug wasm of this crate is 125,593,478 bytes and a release wasm is
-7,433,432 bytes (*measured* here, rustc 1.100.1, no wasm-opt). The spawn
-slice was 125,501,434 and 7,357,361. The walk adds the 60 Hz loop and the
-key mapping; the size stays in that band. The size is the renderer and the
-scene builder. `./web/build.sh --release` is the build to open. CI compiles
-the debug build.
+A debug wasm of this crate is 125,599,183 bytes and a release wasm is
+7,435,325 bytes (*measured* here, rustc 1.100.1, no wasm-opt). The walk
+slice was 125,593,478 and 7,433,432. Interpolation and the live readout
+add a few kilobytes; the size stays in that band. The size is the renderer
+and the scene builder. `./web/build.sh --release` is the build to open. CI
+compiles the debug build.
 
 The panel prints the entry size against the FILES.BIN size, the ACTION.ELF
 size, the read / scene / collision / GPU times, the retained vertex and
 texture bytes, then the Bond block from `OnFoot::report`. Chrome also appends
 `js heap` when `performance.memory` exists. A second block under the listing
-is the live camera and the ground under it.
+is the live readout and the ground under the camera.
 
 What this environment could check without a disc: the wasm crate builds, the
 fly-camera step matches the viewer's speeds, a synthetic floor makes
@@ -282,8 +293,10 @@ fly-camera step matches the viewer's speeds, a synthetic floor makes
 one zero-input `OnFoot::tick` counts the spawn hold down, `Play::frame` runs
 one tick per 1/60 s and caps a 0.2 s frame at 4, W walks, Space jumps, Ctrl
 crouches, mouse look turns Bond, and N toggles free-fly (each with a sister
-that fails the other way), a synthetic image reads one FILES.BIN entry and
-does not read the other, and a short texture row pads to 256. `web_foot_live`
+that fails the other way), `lerp_eye` at alpha 0, 0.5 and near 1, yaw wrap
+across ±π, snap on spawn and free-fly return, the live readout text, a
+synthetic image reads one FILES.BIN entry and does not read the other, and
+a short texture row pads to 256. `web_foot_live`
 is the 07000005 check (gate 0, placed near (104.95, 25.12, 108.83), yaw near
 −2.15, eye 0.7 above the feet, plane count equal to the triangle count) and
 it returns immediately when `NF_ISO` is unset. There is no ISO here, so the
@@ -317,16 +330,21 @@ that point plus 1.1, and the eye is 0.7 above the feet. `collision loaded`
 should name a non-zero triangle count and the same plane count. `ground under
 eye` should sit about 1.1 below the feet. The view opens at that eye. Click
 the canvas. WASD walks and strafes, the mouse looks, Space jumps, Ctrl
-crouches. Walls and floors stop him. The `ground under camera` line follows
-the eye and reads `none` when the ray misses. N toggles free-fly: WASD then
-flies through the world, Space and Ctrl move up and down, Shift is faster.
-N again returns to on foot at the camera. `?level=07000009` pre-selects
-Night Shift. `?backend=webgl` should keep the blue clear and explain that
-the level needs WebGPU. Replace still has to work after a level, because
-the handle is closed first.
+crouches. Movement and turning should look smooth at the display refresh
+rate, including a turn across ±π with no 360-degree yaw spin. Walls and
+floors stop him. The live readout should show `on foot`, the camera
+position, yaw and pitch, `grounded` or `airborne`, and `standing` or
+`crouched`, and those lines should change as you walk, jump, and crouch.
+The `ground under camera` line follows the eye and reads `none` when the
+ray misses. N toggles free-fly: the readout switches to `free-fly`, WASD
+then flies through the world, Space and Ctrl move up and down, Shift is
+faster. N again returns to on foot at the camera with no warp smear.
+`?level=07000009` pre-selects Night Shift. `?backend=webgl` should keep
+the blue clear and explain that the level needs WebGPU. Replace still has
+to work after a level, because the handle is closed first.
 
 ## Next step
 
-Interpolate the camera between the last two ticks, and show a live position
-readout. Still no audio or net. The static draw, the OPFS reader, the spawn,
-and this walk stay.
+Draw a debug bind-pose Bond body, then the Gamepad API. Still no audio,
+net, or weapons. The static draw, the OPFS reader, the spawn, this walk,
+the interpolated camera, and the live readout stay.
