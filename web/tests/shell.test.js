@@ -44,19 +44,25 @@ test('backend probe prefers WebGPU and falls back to WebGL2', async () => {
   assert.equal(await chooseBackend({ requestAdapter: async () => { throw new Error('denied'); } }), 'webgl');
 });
 
-test('the level page shows Bond\'s spawn and the ground probe', () => {
+test('the level page walks Bond and N toggles free-fly', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.match(html, /id="nf-foot"/);
   assert.match(html, /id="nf-fly-help"/);
   assert.match(html, /spawns Bond/);
-  assert.match(html, /free-fly/);
+  assert.match(html, /WASD to walk/);
+  assert.match(html, /Space to jump/);
+  assert.match(html, /Ctrl to crouch/);
+  assert.match(html, /N toggles free-fly/);
   const worker = readFileSync(new URL('../worker.js', import.meta.url), 'utf8');
   assert.match(worker, /session\.readout\(\)/);
   assert.match(worker, /op: 'foot'/);
   const shell = readFileSync(new URL('../shell.js', import.meta.url), 'utf8');
   assert.match(shell, /data\.op === 'foot'/);
-  // Sister: this page does not claim the walk, and the probe message is not the disc copy.
-  assert.doesNotMatch(html, /WASD walks/);
+  assert.match(shell, /KeyN: 128/);
+  assert.match(shell, /ControlLeft: 32/);
+  // Sister: this page is not the old fly-only view, and the probe message is not the disc copy.
+  assert.doesNotMatch(html, /camera stays free-fly/);
+  assert.doesNotMatch(html, /Bond stays at the spawn/);
   assert.doesNotMatch(worker, /op: 'foot', written/);
 });
 
