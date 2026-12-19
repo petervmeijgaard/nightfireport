@@ -3,12 +3,12 @@
 A browser build of the clear-color shell, a disc image the user imports into
 origin-private storage, and one on-foot level drawn from that disc. Loading a
 level builds the game's collision world and spawns Bond at the picked start.
-The camera stays free-fly and starts at his eye. Bond is not stepped, and no
-game bytes are in the repo.
+The camera is first-person on foot. The frame loop steps Bond at a fixed 60 Hz.
+N toggles free-fly. No game bytes are in the repo.
 `nf-web` is not a default workspace member, so a normal `cargo build` still produces
 the native app and not the browser crate. The page calls `nf_view::foot` (`Bond`,
-`CollisionWorld::build`, `pick_start`). The launcher's `ControlFlow::WaitUntil`
-clock is still `web_time::Instant` on wasm.
+`CollisionWorld::build`, `pick_start`, `Play::frame`). The launcher's
+`ControlFlow::WaitUntil` clock is still `web_time::Instant` on wasm.
 
 Measured on rustc 1.100 with `cargo check --target wasm32-unknown-unknown` unless a
 row says otherwise. Halo-Mobile (`https://github.com/OMG-Guest/Halo-Mobile`,
@@ -44,13 +44,15 @@ Load level then draws one on-foot archive on that same canvas. The default is
 `07000005` (The Exchange, part 1, the castle approach): it is the port's test
 level (`docs/systems/levels.md`), the archive is 10,602,496 bytes, and the
 static world is 160,328 vertices. Later story levels are in the same list.
-Driving archives are not. Click the view to capture the mouse. WASD flies,
-Space and Ctrl move up and down, Shift is faster. The eye starts at Bond's
-head (`Bond::head`: the stood feet plus `(0, 0.7 − crouch drop, 0)`). The
-panel lists that spawn (feet, yaw, the placed position, the start index and
-gate), the static triangle and plane counts, and a ground probe under the
-free-fly camera. Guards, weapons, and other skinned actors are not drawn.
-WebGL2 keeps the clear and the panel says the level needs WebGPU.
+Driving archives are not. Click the view to capture the mouse. WASD walks and
+strafes, the mouse looks, Space jumps, Ctrl crouches. N toggles free-fly:
+WASD then flies, Space and Ctrl move up and down, Shift is faster. The eye
+starts at Bond's head (`Bond::head`: the stood feet plus
+`(0, 0.7 − crouch drop, 0)`). The panel lists that spawn (feet, yaw, the
+placed position, the start index and gate), the static triangle and plane
+counts, and a ground probe under the view camera. Guards, weapons, and other
+skinned actors are not drawn. WebGL2 keeps the clear and the panel says the
+level needs WebGPU.
 
 | URL | What it does |
 |---|---|
@@ -154,12 +156,12 @@ worker, because that is the only place the sync handle exists.
 
 | Crate | wasm32-unknown-unknown | Notes |
 |---|---|---|
-| `nf-web` | builds | The canvas shell, the OPFS disc read, the static level view, and the spawned Bond plus collision world. Not a default member. On wasm it links `nf-view`. |
+| `nf-web` | builds | The canvas shell, the OPFS disc read, the static level view, and Bond on foot at 60 Hz. Not a default member. On wasm it links `nf-view`. |
 | `nf-formats` | checks | Pure readers. `IsoImage::new` takes `Read + Seek`. `IsoImage::open` uses `std::fs`. |
 | `nf-game` | checks | The sim. No `thread::spawn`. Save/load helpers call `std::fs` (`profile.rs`, `progress.rs`). |
 | `nf-audio` | checks | cpal 0.18's wasm host is WebAudio. `std::thread::spawn` in the null mixer and in `sfx.rs` predecode compiles and panics when called on this target. |
 | `nf-net` | checks | `std::net::UdpSocket` compiles. The calls fail at runtime; there is no UDP in the browser. |
-| `nf-view` | checks, and the wasm `nf-web` build links it | winit's wasm backend typechecks. The page does not run that loop. It calls `fly::scene_from_level`, `foot::OnFoot::from_level`, and `Renderer`. |
+| `nf-view` | checks, and the wasm `nf-web` build links it | winit's wasm backend typechecks. The page does not run that loop. It calls `fly::scene_from_level`, `foot::OnFoot::from_level`, `foot::Play::frame`, and `Renderer`. |
 | `nf-extract` | checks | The disc CLI. It still expects a filesystem path. |
 | `nf-android` | not a default member | JNI. Unrelated to the browser. |
 
@@ -175,12 +177,12 @@ native shell or a protocol that has no browser equivalent.
 
 | Area | Where it stands | Browser approach | Effort |
 |---|---|---|---|
-| Window and frame loop (`nf-view`, winit) | The level view does not run the winit loop. The worker's `requestAnimationFrame` calls `Renderer::render` on the device `nf-web` creates. Keyboard and mouse are posted in from the page. The load spawns Bond and builds collision; the frame loop does not call `OnFoot::tick`. | A playable loop would tick `nf-game` from that same callback at a fixed 60 Hz and copy `eye_pose` into the camera. | The fly view and the spawn are in; walking is the next step |
+| Window and frame loop (`nf-view`, winit) | The level view does not run the winit loop. The worker's `requestAnimationFrame` calls `Play::frame` and `Renderer::render` on the device `nf-web` creates. Keyboard and mouse are posted in from the page. The load spawns Bond; the frame loop ticks him at 60 Hz and copies `eye_pose` into the camera. Camera interpolation is the next step. | Keep the tick on that callback; do not tie it to the display rate. | Walking is in; interpolation and the live position readout are next |
 | Disc image | Import, `IsoImage::new`, and one archive read are in. The level path keeps the sync handle open and reads that archive only. | Optional later: HTTP range reads of a file the user hosts, the way Halo streams maps. | The static level is in; streaming a hosted image is later |
 | Saves and settings | `Profile::save_to_dir` / `load_file` and `Progress::save_to_file` use `std::fs`. | OPFS files next to the disc. The bytes (`encode` / `encode_save`) stay as they are. | Small |
 | Audio | The mixer is software and already sits behind cpal. cpal's wasm backend is WebAudio, and it typechecks. The null-mixer thread and the predecode thread panic if reached. | Construct the cpal host from the page (a user gesture is required to start audio). Replace the two `thread::spawn`s with a one-shot task or, if the predecode must stay parallel, wasm threads. Halo's separate `audio-worklet.js` is the model if cpal's host is not enough. | Medium |
 | Threads | Not enabled. `nf-game` does not spawn any. `nf-view` and `nf-audio` do (`async_load`, the launcher, the mixer). | `wasm32-unknown-unknown` with `+atomics,+bulk-memory` and a shared-memory wasm-bindgen build. The page must be cross-origin isolated; `web/sw.js` already sends `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`, and `Cross-Origin-Resource-Policy: same-origin`. wgpu is built here with `fragile-send-sync-non-atomic-wasm`, which must be dropped once real threads exist. | Medium, and only for the call sites that spawn |
-| Timers | The fly view draws from the worker's `requestAnimationFrame`. `nf-game` uses `Instant` in `prof.rs` for optional timing, not for the sim. | Keep a future sim at a fixed 60 Hz inside that callback; do not tie the tick rate to the display rate. | Small |
+| Timers | The walk draws from the worker's `requestAnimationFrame`. `Play::frame` takes `dt` from that timestamp (`performance.now` via the worker). `nf-game` uses `Instant` in `prof.rs` for optional timing, not for the sim. | Keep the sim at a fixed 60 Hz inside that callback; do not tie the tick rate to the display rate. | Small |
 | Gamepad | `gilrs`, optional, native backends. | The Gamepad API. The mapping tables in `nf-game` stay. | Small |
 | Net (`nf-net`) | UDP, UPnP, NAT-PMP, and the lobby socket compile and do nothing useful in a browser. Not needed for one local level. | Out of scope for the first level. Later: WebRTC data channels or a websocket relay, with the lockstep session (`session.rs`) kept and `net.rs` replaced. | Large |
 | Movies | PCM is played through cpal from `nf-view`. | The same WebAudio output as gameplay audio. The decoder stays in `nf-formats`. | Medium, after audio |
@@ -205,8 +207,7 @@ After the GPU upload the archive's CPU scene is dropped and
 `level.instances(true)` feeds the native actor queries when `Bond::cel` is
 `None`). The cel-scope buckets the full sim builds inside `Scene::build` need
 a drone context; this load passes none, the same as the static fly view.
-`OnFoot::tick` is `Bond::tick` against that world. The frame loop does not
-call it.
+`OnFoot::tick` is `Bond::tick` against that world. `Play::frame` calls it.
 
 The spawn is the cold load. Channels are all off (there is no save; the
 profile helpers use `std::fs`, which this page does not call). `pick_start`
@@ -218,20 +219,30 @@ sets the feet to the floor under the placement plus 1.1, then
 `Player_Init`'s p3 cases are included: p3 == 2 zeroes gravity and starts
 substate 8, p3 == 3 starts crouched with the 0.45 eye drop. With no kind-1
 start the native fallback stands at the Player1 placement and does not arm
-the settle. The free-fly camera is seeded from `OnFoot::eye_pose` and then
-moves on its own. That pose is `Bond::head` and the sim pitch times π/2
-(viewer radians; the sim stores pitch in units of π/2). At a normal spawn
-the pitch is 0.
+the settle. The camera is seeded from `OnFoot::eye_pose` and then follows
+that pose each on-foot frame. That pose is `Bond::head` and the sim pitch
+times π/2 (viewer radians; the sim stores pitch in units of π/2). At a
+normal spawn the pitch is 0. There is no interpolation between ticks yet.
 
-The ground line is `CollisionWorld::floor_below` from the free-fly camera,
+The worker's `requestAnimationFrame` timestamp is the frame clock. `Play`
+accumulates `dt * 60` with `ticks_for_frame` (cap 4; capped ticks are
+dropped) and runs that many `OnFoot::tick`s. WASD is full-deflection
+forward/strafe. Mouse deltas accumulate through `mouse_look_add` and land
+on the next tick. Space and Ctrl are press edges for jump and crouch
+(toggle, the game's default). N is a press edge that toggles free-fly.
+Free-fly keeps the previous fly speeds (8 units/s, 40 with Shift, Space
+and Ctrl up and down). Returning from free-fly stands Bond at the camera,
+matching the native viewer's N key.
+
+The ground line is `CollisionWorld::floor_below` from the view camera,
 depth 64. The same query, depth 10 from a point one unit above the placement,
 is what `stand_at` uses. The worker posts the line about twice a second.
 
 Two open questions stay open. U-023: the yaw is the placement's rotation[1],
 and the start facing against PCSX2 is still unconfirmed. U-037: the root
 height and the 0.1 hover band are the port's existing model; this page does
-not re-measure them. The stood feet are floor + 1.1 until a tick runs the
-settle, which this page does not.
+not re-measure them. The stood feet start at floor + 1.1; the first ticks
+run the spawn settle.
 
 Load timing and `Scene::build`'s phase clock use `web_time::Instant`.
 `std::time::Instant::now` panics on `wasm32-unknown-unknown` (`time not
@@ -252,12 +263,12 @@ the native upload stays packed. RGBA8 and `Depth32Float` are the formats the
 renderer already uses. Vertex and storage sizes are checked against the
 device limits before the upload.
 
-A debug wasm of this crate is 125,501,434 bytes and a release wasm is
-7,357,361 bytes (*measured* here, rustc 1.100.1, no wasm-opt). The earlier
-note was about 120 MB and about 7 MB. `CollisionWorld` was already linked
-through `Scene::build`, so the spawn path stays in that band. The size is
-the renderer and the scene builder. `./web/build.sh --release` is the build
-to open. CI compiles the debug build.
+A debug wasm of this crate is 125,593,478 bytes and a release wasm is
+7,433,432 bytes (*measured* here, rustc 1.100.1, no wasm-opt). The spawn
+slice was 125,501,434 and 7,357,361. The walk adds the 60 Hz loop and the
+key mapping; the size stays in that band. The size is the renderer and the
+scene builder. `./web/build.sh --release` is the build to open. CI compiles
+the debug build.
 
 The panel prints the entry size against the FILES.BIN size, the ACTION.ELF
 size, the read / scene / collision / GPU times, the retained vertex and
@@ -268,13 +279,17 @@ is the live camera and the ground under it.
 What this environment could check without a disc: the wasm crate builds, the
 fly-camera step matches the viewer's speeds, a synthetic floor makes
 `pick_start` / `stand_at` / `floor_below` agree (and an empty world does not),
-one zero-input `OnFoot::tick` counts the spawn hold down, a synthetic image
-reads one FILES.BIN entry and does not read the other, and a short texture
-row pads to 256. `web_foot_live` is the 07000005 check (gate 0, placed near
-(104.95, 25.12, 108.83), yaw near −2.15, eye 0.7 above the feet, plane count
-equal to the triangle count) and it returns immediately when `NF_ISO` is
-unset. There is no ISO here, so the castle pixels were not compared to the
-native viewer and the collision-build time for that archive was not measured.
+one zero-input `OnFoot::tick` counts the spawn hold down, `Play::frame` runs
+one tick per 1/60 s and caps a 0.2 s frame at 4, W walks, Space jumps, Ctrl
+crouches, mouse look turns Bond, and N toggles free-fly (each with a sister
+that fails the other way), a synthetic image reads one FILES.BIN entry and
+does not read the other, and a short texture row pads to 256. `web_foot_live`
+is the 07000005 check (gate 0, placed near (104.95, 25.12, 108.83), yaw near
+−2.15, eye 0.7 above the feet, plane count equal to the triangle count) and
+it returns immediately when `NF_ISO` is unset. There is no ISO here, so the
+castle pixels were not compared to the native viewer and the collision-build
+time for that archive was not measured. Load, scene, and GPU times need a
+disc and a GPU; this check reports the wasm file size only.
 A headless WebGPU canvas on this machine has also stayed blank even when a
 texture readback is the right colour (see the clear-color notes above).
 `?backend=webgpu` skips the 8×8 probe if that probe sends a real Chrome to
@@ -301,15 +316,17 @@ approach. The Bond block should show a gate of `0x0`, a placed position near
 that point plus 1.1, and the eye is 0.7 above the feet. `collision loaded`
 should name a non-zero triangle count and the same plane count. `ground under
 eye` should sit about 1.1 below the feet. The view opens at that eye. Click
-the canvas and fly: WASD still flies, and the `ground under camera` line
-moves with the camera and reads `none` when the ray misses. Bond stays at the
-spawn. `?level=07000009` pre-selects Night Shift. `?backend=webgl` should keep
-the blue clear and explain that the level needs WebGPU. Replace still has to
-work after a level, because the handle is closed first.
+the canvas. WASD walks and strafes, the mouse looks, Space jumps, Ctrl
+crouches. Walls and floors stop him. The `ground under camera` line follows
+the eye and reads `none` when the ray misses. N toggles free-fly: WASD then
+flies through the world, Space and Ctrl move up and down, Shift is faster.
+N again returns to on foot at the camera. `?level=07000009` pre-selects
+Night Shift. `?backend=webgl` should keep the blue clear and explain that
+the level needs WebGPU. Replace still has to work after a level, because
+the handle is closed first.
 
 ## Next step
 
-Walk Bond. Accumulate the worker's frame `dt` to a fixed 1/60 s, map the
-posted keys into `nf_game::player::Input`, call `OnFoot::tick`, and copy
-`eye_pose` into the view camera in place of the free-fly step. Still no
-audio or net. The static draw, the OPFS reader, and this spawn stay.
+Interpolate the camera between the last two ticks, and show a live position
+readout. Still no audio or net. The static draw, the OPFS reader, the spawn,
+and this walk stay.
