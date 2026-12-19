@@ -53,9 +53,12 @@ test('the level page walks Bond and N toggles free-fly', () => {
   assert.match(html, /Space to jump/);
   assert.match(html, /Ctrl to crouch/);
   assert.match(html, /N toggles free-fly/);
+  assert.match(html, /live readout/);
+  assert.match(html, /drawn between the 60 Hz ticks/);
   const worker = readFileSync(new URL('../worker.js', import.meta.url), 'utf8');
   assert.match(worker, /session\.readout\(\)/);
   assert.match(worker, /op: 'foot'/);
+  assert.doesNotMatch(worker, /footFrames % 30/);
   const shell = readFileSync(new URL('../shell.js', import.meta.url), 'utf8');
   assert.match(shell, /data\.op === 'foot'/);
   assert.match(shell, /KeyN: 128/);
@@ -63,6 +66,7 @@ test('the level page walks Bond and N toggles free-fly', () => {
   // Sister: this page is not the old fly-only view, and the probe message is not the disc copy.
   assert.doesNotMatch(html, /camera stays free-fly/);
   assert.doesNotMatch(html, /Bond stays at the spawn/);
+  assert.doesNotMatch(html, /There is no interpolation/);
   assert.doesNotMatch(worker, /op: 'foot', written/);
 });
 

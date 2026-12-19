@@ -16,7 +16,6 @@ import init, { create_session, inspect_iso } from './pkg/nf_web.js';
 
 let session;
 let discOpen = false;
-let footFrames = 0;
 let keys = 0;
 let dx = 0;
 let dy = 0;
@@ -104,11 +103,8 @@ async function openCanvas(data) {
         dx = 0;
         dy = 0;
         session.frame(t);
-        footFrames += 1;
-        if (footFrames % 30 === 0) {
-          const line = session.readout();
-          if (line) self.postMessage({ op: 'foot', line });
-        }
+        const line = session.readout();
+        if (line) self.postMessage({ op: 'foot', line });
       } catch (error) {
         stopPump(error);
         return;
@@ -137,7 +133,6 @@ async function loadLevel(level) {
   const mem = self.performance && self.performance.memory;
   if (mem && mem.usedJSHeapSize) report += `\njs heap ${mem.usedJSHeapSize} bytes`;
   self.postMessage({ op: 'load-level', ok: true, report });
-  footFrames = 0;
   const line = session.readout();
   if (line) self.postMessage({ op: 'foot', line });
 }
