@@ -4,8 +4,8 @@ A browser build of the clear-color shell, a disc image the user imports into
 origin-private storage, and one on-foot level drawn from that disc. Loading a
 level builds the game's collision world and spawns Bond at the picked start.
 The camera is first-person on foot. The frame loop steps Bond at a fixed 60 Hz
-and draws the camera between those ticks. N toggles free-fly. No game bytes
-are in the repo.
+and draws the camera between those ticks. N toggles free-fly, which also
+shows Bond's bind-pose body (skin `0x05000007`). No game bytes are in the repo.
 `nf-web` is not a default workspace member, so a normal `cargo build` still produces
 the native app and not the browser crate. The page calls `nf_view::foot` (`Bond`,
 `CollisionWorld::build`, `pick_start`, `Play::frame`). The launcher's
@@ -51,10 +51,10 @@ WASD then flies, Space and Ctrl move up and down, Shift is faster. The eye
 starts at Bond's head (`Bond::head`: the stood feet plus
 `(0, 0.7 − crouch drop, 0)`). The panel lists that spawn (feet, yaw, the
 placed position, the start index and gate), the static triangle and plane
-counts, a live readout (mode, position, yaw, pitch, grounded or airborne,
-crouched), and a ground probe under the view camera. Guards, weapons, and
-other skinned actors are not drawn. WebGL2 keeps the clear and the panel
-says the level needs WebGPU.
+counts, whether skin `0x05000007` loaded, a live readout (mode, position,
+yaw, pitch, grounded or airborne, crouched), and a ground probe under the
+view camera. Guards, weapons, and other skinned actors are not drawn.
+WebGL2 keeps the clear and the panel says the level needs WebGPU.
 
 | URL | What it does |
 |---|---|
@@ -179,7 +179,7 @@ native shell or a protocol that has no browser equivalent.
 
 | Area | Where it stands | Browser approach | Effort |
 |---|---|---|---|
-| Window and frame loop (`nf-view`, winit) | The level view does not run the winit loop. The worker's `requestAnimationFrame` calls `Play::frame` and `Renderer::render` on the device `nf-web` creates. Keyboard and mouse are posted in from the page. The load spawns Bond; the frame loop ticks him at 60 Hz and draws the camera between the last two eye poses. | Keep the tick on that callback; do not tie it to the display rate. | Walking, interpolation, and the live readout are in; the bind-pose body and Gamepad API are next |
+| Window and frame loop (`nf-view`, winit) | The level view does not run the winit loop. The worker's `requestAnimationFrame` calls `Play::frame` and `Renderer::render` on the device `nf-web` creates. Keyboard and mouse are posted in from the page. The load spawns Bond; the frame loop ticks him at 60 Hz and draws the camera between the last two eye poses. Free-fly shows his bind-pose body. | Keep the tick on that callback; do not tie it to the display rate. | Walking, interpolation, the live readout, and the debug body are in; the Gamepad API is next |
 | Disc image | Import, `IsoImage::new`, and one archive read are in. The level path keeps the sync handle open and reads that archive only. | Optional later: HTTP range reads of a file the user hosts, the way Halo streams maps. | The static level is in; streaming a hosted image is later |
 | Saves and settings | `Profile::save_to_dir` / `load_file` and `Progress::save_to_file` use `std::fs`. | OPFS files next to the disc. The bytes (`encode` / `encode_save`) stay as they are. | Small |
 | Audio | The mixer is software and already sits behind cpal. cpal's wasm backend is WebAudio, and it typechecks. The null-mixer thread and the predecode thread panic if reached. | Construct the cpal host from the page (a user gesture is required to start audio). Replace the two `thread::spawn`s with a one-shot task or, if the predecode must stay parallel, wasm threads. Halo's separate `audio-worklet.js` is the model if cpal's host is not enough. | Medium |
@@ -201,7 +201,10 @@ That is typechecking, not a playable browser build: filesystem, UDP, and
 archive is one of the smaller story levels that still has a full static world.
 `Scene::build` is the same static-cel path as the viewer without `--all`.
 Skinned meshes need skeletons; this load passes none, so those actors are
-skipped instead of drawing in a bind pose.
+skipped instead of drawing in a bind pose. After that build the fly path
+appends Bond's skin `0x05000007` main meshes as one bind-pose Character
+(`Scene::append_bind_pose_skin`). A missing skin, skeleton, or mesh leaves
+the static scene unchanged and the load summary says the skin is absent.
 
 After the GPU upload the archive's CPU scene is dropped and
 `nf_view::foot::OnFoot::from_level` builds the collision world from the same
@@ -239,7 +242,11 @@ on the next tick. Space and Ctrl are press edges for jump and crouch
 (toggle, the game's default). N is a press edge that toggles free-fly.
 Free-fly keeps the previous fly speeds (8 units/s, 40 with Shift, Space
 and Ctrl up and down). Returning from free-fly stands Bond at the camera,
-matching the native viewer's N key.
+matching the native viewer's N key. While free-fly is on, the debug body
+is drawn at `Bond::pos` (`obj+0x30`, the root) with
+`object_matrix([0, yaw, 0], pos)`, the same placement the native viewer
+uses for Bond on the wire. First-person on foot parks that character at
+the palette FAR slot so the mesh never clips the eye.
 
 The live readout is mode (on foot or free-fly), the view camera's position,
 yaw and pitch, and while on foot whether Bond is grounded or airborne and
@@ -274,16 +281,18 @@ the native upload stays packed. RGBA8 and `Depth32Float` are the formats the
 renderer already uses. Vertex and storage sizes are checked against the
 device limits before the upload.
 
-A debug wasm of this crate is 125,599,183 bytes and a release wasm is
-7,435,325 bytes (*measured* here, rustc 1.100.1, no wasm-opt). The walk
-slice was 125,593,478 and 7,433,432. Interpolation and the live readout
-add a few kilobytes; the size stays in that band. The size is the renderer
-and the scene builder. `./web/build.sh --release` is the build to open. CI
-compiles the debug build.
+A debug wasm of this crate is 125,776,861 bytes and a release wasm is
+7,461,028 bytes (*measured* here, rustc 1.100.1, no wasm-opt). The
+interpolation slice was 125,599,183 and 7,435,325. The debug body adds
+the skin append and a per-frame palette upload; the size stays in that
+band. The size is the renderer and the scene builder.
+`./web/build.sh --release` is the build to open. CI compiles the debug
+build.
 
 The panel prints the entry size against the FILES.BIN size, the ACTION.ELF
 size, the read / scene / collision / GPU times, the retained vertex and
-texture bytes, then the Bond block from `OnFoot::report`. Chrome also appends
+texture bytes, whether skin `0x05000007` loaded (vertex and triangle counts,
+or absent), then the Bond block from `OnFoot::report`. Chrome also appends
 `js heap` when `performance.memory` exists. A second block under the listing
 is the live readout and the ground under the camera.
 
@@ -294,7 +303,9 @@ one zero-input `OnFoot::tick` counts the spawn hold down, `Play::frame` runs
 one tick per 1/60 s and caps a 0.2 s frame at 4, W walks, Space jumps, Ctrl
 crouches, mouse look turns Bond, and N toggles free-fly (each with a sister
 that fails the other way), `lerp_eye` at alpha 0, 0.5 and near 1, yaw wrap
-across ±π, snap on spawn and free-fly return, the live readout text, a
+across ±π, snap on spawn and free-fly return, the live readout text, the
+debug body hidden on foot and visible in free-fly, the bind-pose matrix
+from Bond's root and yaw, a missing skin `0x05000007` reported absent, a
 synthetic image reads one FILES.BIN entry and does not read the other, and
 a short texture row pads to 256. `web_foot_live`
 is the 07000005 check (gate 0, placed near (104.95, 25.12, 108.83), yaw near
@@ -338,13 +349,18 @@ position, yaw and pitch, `grounded` or `airborne`, and `standing` or
 The `ground under camera` line follows the eye and reads `none` when the
 ray misses. N toggles free-fly: the readout switches to `free-fly`, WASD
 then flies through the world, Space and Ctrl move up and down, Shift is
-faster. N again returns to on foot at the camera with no warp smear.
+faster. The first-person view stays clear while walking. Pressing N and
+flying back shows Bond's bind-pose body standing where you left him,
+facing your yaw. N again hides it and returns to on foot at the camera
+with no warp smear. Walking to a new spot and pressing N shows the body
+at the new spot. The load summary should say `bond skin 0x05000007 loaded`
+with a vertex and triangle count, or `absent` if that skin is missing.
 `?level=07000009` pre-selects Night Shift. `?backend=webgl` should keep
 the blue clear and explain that the level needs WebGPU. Replace still has
 to work after a level, because the handle is closed first.
 
 ## Next step
 
-Draw a debug bind-pose Bond body, then the Gamepad API. Still no audio,
-net, or weapons. The static draw, the OPFS reader, the spawn, this walk,
-the interpolated camera, and the live readout stay.
+The Gamepad API. Still no audio, net, weapons, or skeletal animation of
+the debug body. The static draw, the OPFS reader, the spawn, this walk,
+the interpolated camera, the live readout, and the bind-pose body stay.
