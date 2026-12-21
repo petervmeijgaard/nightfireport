@@ -12011,6 +12011,133 @@ pub fn build(level: &Level, cels_only: bool, skeletons: &HashMap<u8, Skeleton>, 
         }
     }
 
+    /// Append one skin's main meshes as a bind-pose Character. Used by the browser
+    /// fly view, which otherwise skips every skinned actor. `None` when the skin,
+    /// its skeleton, or every main mesh is missing — the caller keeps going.
+    /// Vertices stay in bind-pose model space; the palette places them.
+    pub fn append_bind_pose_skin(
+        &mut self,
+        level: &Level,
+        skin_hash: u32,
+        skeletons: &HashMap<u8, Skeleton>,
+    ) -> Option<(usize, usize, usize)> {
+        let skin = level.skins.get(&skin_hash)?.clone();
+        let skeleton = skeletons.get(&skin.skeleton)?.clone();
+        if self.characters.is_empty() && self.char_verts.is_empty() {
+            self.char_vertex_start = self.vertices.len();
+        }
+        let ci = self.characters.len() as u32;
+        let ident = anim::quat_trans_to_mat([0.0, 0.0, 0.0, 1.0], [0.0; 3]);
+        let placement = nf_formats::placement::Placement::default();
+        let mut groups = Groups::new();
+        let mut slot_bones = Vec::new();
+        let mut morph = None;
+        let mut added = false;
+        for &mh in skin.main.iter().flatten() {
+            let Some(&(map, object)) = level.by_hash.get(&mh) else {
+                continue;
+            };
+            let inst = Instance {
+                map,
+                object,
+                matrix: ident,
+                placement: placement.clone(),
+            };
+            add_instance(
+                level,
+                &inst,
+                Layer::Character,
+                Some((ci, None)),
+                &mut groups,
+                None,
+                None,
+                None,
+                None,
+                [1.0; 3],
+                &self.cels,
+                u32::MAX,
+                u32::MAX,
+            );
+            slot_bones = level.maps[map].objects[object].gfx.slot_bones.clone();
+            morph = level.maps[map].objects[object].morph_targets.clone();
+            added = true;
+        }
+        if !added {
+            return None;
+        }
+        let packed_tris: usize = groups.values().map(|g| g.1.len() / 3).sum();
+        if packed_tris == 0 {
+            return None;
+        }
+        let verts_before = self.char_verts.len();
+        let idx_before = self.indices.len();
+        for ((layer, ikey, _, chain, key, draw, lflags), (vs, is, cv, centre, mut radius, cel, node)) in
+            groups
+        {
+            let skin_key = (ikey[2] == SKIN_TAG).then(|| (ikey[0], ikey[1].checked_sub(1)));
+            if is.is_empty() {
+                continue;
+            }
+            {
+                let mut d2max = radius * radius;
+                for v in &vs {
+                    let d2 = (v.pos[0] - centre[0]).powi(2)
+                        + (v.pos[1] - centre[1]).powi(2)
+                        + (v.pos[2] - centre[2]).powi(2);
+                    if d2.is_finite() && d2 > d2max {
+                        d2max = d2;
+                    }
+                }
+                radius = d2max.sqrt();
+            }
+            let base = self.vertices.len() as u32;
+            self.materials.push(Material {
+                layer,
+                draw,
+                centre,
+                radius,
+                cel,
+                chain,
+                node,
+                key,
+                lflags,
+                skin: skin_key,
+                sky_slot: None,
+                first_index: self.indices.len() as u32,
+                index_count: is.len() as u32,
+            });
+            self.indices.extend(is.iter().map(|i| i + base));
+            self.vertices.extend(vs);
+            self.char_verts.extend(cv);
+            if let Some((mi, ti)) = key {
+                if !self.textures.iter().any(|t| t.key == (mi, ti)) {
+                    if let Some(t) = level
+                        .maps
+                        .get(mi)
+                        .and_then(|m| m.textures.iter().find(|t| t.index as u32 == ti))
+                    {
+                        self.textures.push(TextureImage::from_texture(mi, t));
+                    }
+                }
+            }
+        }
+        let vertices = self.char_verts.len() - verts_before;
+        let triangles = (self.indices.len() - idx_before) / 3;
+        self.characters.push(Character {
+            matrix: ident,
+            skin,
+            skeleton,
+            slot_bones,
+            start: None,
+            role: drone::SpawnRole::Placed,
+            floor: None,
+            script: None,
+            morph_targets: morph,
+        });
+        self.bond_body = Some(ci as usize);
+        Some((ci as usize, vertices, triangles))
+    }
+
     /// Sequence index and frame a character shows after `ticks` 60 Hz updates: its start script (`choice = None`) or the
     /// `choice`-th sequence of its skeleton (modulo the list), looped over frames 1 … frames − 1.
     fn frame_of(&self, c: &Character, choice: Option<usize>, ticks: f32) -> Option<(usize, u32)> {
