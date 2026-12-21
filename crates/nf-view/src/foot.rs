@@ -275,13 +275,7 @@ impl Play {
 
         if self.noclip {
             fly_look(&mut self.cam_yaw, &mut self.cam_pitch, dx, dy);
-            fly_drive(
-                &mut self.cam_pos,
-                self.cam_yaw,
-                self.cam_pitch,
-                keys,
-                dt,
-            );
+            fly_drive(&mut self.cam_pos, self.cam_yaw, self.cam_pitch, keys, dt);
             self.pending_jump = false;
             self.pending_crouch = false;
             self.turn = 0.0;
@@ -376,6 +370,18 @@ impl Play {
         self.cam_pos = pose.pos;
         self.cam_yaw = pose.yaw;
         self.cam_pitch = pose.pitch;
+    }
+
+    /// Debug bind-pose body: hidden on foot so it never clips the eye camera,
+    /// visible in free-fly. A missing spawn stays hidden.
+    pub fn debug_body_visible(&self) -> bool {
+        self.noclip && !matches!(self.foot.source, SpawnSource::Missing)
+    }
+
+    /// Root position and yaw the debug body uses: `Bond::pos` (`obj+0x30`) and
+    /// `Bond::yaw`. Free-fly leaves Bond where he stood.
+    pub fn debug_body_pose(&self) -> ([f32; 3], f32) {
+        (self.foot.bond.pos, self.foot.bond.yaw)
     }
 }
 
@@ -833,7 +839,10 @@ mod tests {
         crouch.frame(1.0 / 60.0, KEY_CROUCH, 0.0, 0.0);
         assert!(crouch.foot.bond.crouched);
         step_n(&mut crouch, 20, KEY_CROUCH);
-        assert!(crouch.foot.bond.crouched, "toggle crouch stays down while held");
+        assert!(
+            crouch.foot.bond.crouched,
+            "toggle crouch stays down while held"
+        );
         assert!(
             crouch.cam_pos[1] < eye_stand - 0.2,
             "eye {} vs stand {eye_stand}",
@@ -889,7 +898,11 @@ mod tests {
         settle(&mut play);
         let yaw0 = play.foot.bond.yaw;
         play.frame(1.0 / 60.0, 0, 1.0 / crate::MOUSE_SENSITIVITY, 0.0);
-        assert!((play.foot.bond.yaw - (yaw0 - 1.0)).abs() < 1e-4, "{}", play.foot.bond.yaw);
+        assert!(
+            (play.foot.bond.yaw - (yaw0 - 1.0)).abs() < 1e-4,
+            "{}",
+            play.foot.bond.yaw
+        );
         // Sister: a zero mouse does not turn. At alpha 0 the camera is the
         // previous tick, so it still shows the yaw from before this look.
         let mut still = play_at_origin();
@@ -962,9 +975,17 @@ mod tests {
         assert!((mid.yaw - std::f32::consts::PI).abs() < 0.05, "{}", mid.yaw);
         // Sister: a plain lerp of the raw angles walks through 0, the long way.
         assert!((long - 0.0).abs() < 1e-6);
-        assert!((mid.yaw - long).abs() > 1.0, "short {} long {long}", mid.yaw);
+        assert!(
+            (mid.yaw - long).abs() > 1.0,
+            "short {} long {long}",
+            mid.yaw
+        );
         let other = lerp_eye(b, a, 0.5);
-        assert!((other.yaw + std::f32::consts::PI).abs() < 0.05, "{}", other.yaw);
+        assert!(
+            (other.yaw + std::f32::consts::PI).abs() < 0.05,
+            "{}",
+            other.yaw
+        );
         assert!((other.yaw - 0.0).abs() > 1.0);
     }
 
@@ -998,16 +1019,28 @@ mod tests {
 
         let ticks_before = play.ticks();
         play.frame(1.0 / 120.0, KEY_W, 0.0, 0.0);
-        assert_eq!(play.ticks(), ticks_before, "half a tick is not a whole tick");
+        assert_eq!(
+            play.ticks(),
+            ticks_before,
+            "half a tick is not a whole tick"
+        );
         assert!((play.alpha() - 0.5).abs() < 1e-3, "alpha {}", play.alpha());
         let mid = lerp_eye(play.prev_eye, play.curr_eye, play.alpha());
-        assert!(near_pose(cam_pose(&play), mid, 1e-4), "{:?} vs {mid:?}", cam_pose(&play));
+        assert!(
+            near_pose(cam_pose(&play), mid, 1e-4),
+            "{:?} vs {mid:?}",
+            cam_pose(&play)
+        );
         // Sister: halfway is not the current tick, and not the previous one.
         assert!(!near_pose(cam_pose(&play), play.curr_eye, 1e-3));
         assert!(!near_pose(cam_pose(&play), play.prev_eye, 1e-3));
 
         play.frame(0.49 / 60.0, KEY_W, 0.0, 0.0);
-        assert!(play.alpha() > 0.98 && play.alpha() < 1.0, "alpha {}", play.alpha());
+        assert!(
+            play.alpha() > 0.98 && play.alpha() < 1.0,
+            "alpha {}",
+            play.alpha()
+        );
         let almost = lerp_eye(play.prev_eye, play.curr_eye, play.alpha());
         assert!(near_pose(cam_pose(&play), almost, 1e-4));
         assert!(near_pose(cam_pose(&play), play.curr_eye, 0.01));
@@ -1032,13 +1065,23 @@ mod tests {
         play.frame(0.0, KEY_N, 0.0, 0.0);
         assert!(!play.noclip);
         let eye = play.foot.eye_pose().expect("spawned");
-        assert!(near_pose(play.prev_eye, eye, 1e-5), "{:?} vs {eye:?}", play.prev_eye);
+        assert!(
+            near_pose(play.prev_eye, eye, 1e-5),
+            "{:?} vs {eye:?}",
+            play.prev_eye
+        );
         assert!(near_pose(play.curr_eye, eye, 1e-5));
         assert!(near_pose(cam_pose(&play), eye, 1e-5));
         // Sister: the fly camera left Bond behind, and a stale on-foot bracket
         // would still hold the pre-fly pose.
-        assert!((flown[2] - bond_z).abs() > 1.0, "flown {flown:?} bond_z {bond_z}");
-        assert!((eye.pos[2] - bond_z).abs() > 1.0, "stood {eye:?} bond_z {bond_z}");
+        assert!(
+            (flown[2] - bond_z).abs() > 1.0,
+            "flown {flown:?} bond_z {bond_z}"
+        );
+        assert!(
+            (eye.pos[2] - bond_z).abs() > 1.0,
+            "stood {eye:?} bond_z {bond_z}"
+        );
         play.frame(1.0 / 120.0, 0, 0.0, 0.0);
         assert!(near_pose(cam_pose(&play), play.curr_eye, 0.05));
         assert_eq!(play.prev_eye.pos[2], eye.pos[2]);
@@ -1061,9 +1104,25 @@ mod tests {
         assert!(foot.contains("grounded  standing"), "{foot}");
         assert!(foot.contains("ground under camera 24.963"), "{foot}");
 
-        let jump = live_line(false, [104.95, 26.40, 108.83], -2.147, 0.1, false, false, Some(24.963));
+        let jump = live_line(
+            false,
+            [104.95, 26.40, 108.83],
+            -2.147,
+            0.1,
+            false,
+            false,
+            Some(24.963),
+        );
         assert!(jump.contains("airborne  standing"), "{jump}");
-        let crouch = live_line(false, [104.95, 25.37, 108.83], -2.147, 0.0, true, true, Some(24.963));
+        let crouch = live_line(
+            false,
+            [104.95, 25.37, 108.83],
+            -2.147,
+            0.0,
+            true,
+            true,
+            Some(24.963),
+        );
         assert!(crouch.contains("grounded  crouched"), "{crouch}");
 
         let fly = live_line(true, [110.00, 30.00, 100.00], 0.25, -0.1, true, false, None);
@@ -1082,5 +1141,51 @@ mod tests {
         assert!(!foot.contains("airborne"));
         assert!(!jump.contains("grounded  standing"));
         assert!(!crouch.contains("standing"));
+    }
+
+    #[test]
+    fn debug_body_is_hidden_on_foot_and_visible_in_free_fly() {
+        let mut play = play_at_origin();
+        settle(&mut play);
+        assert!(!play.noclip);
+        assert!(!play.debug_body_visible());
+        let (pos0, yaw0) = play.debug_body_pose();
+        play.frame(1.0 / 60.0, KEY_N, 0.0, 0.0);
+        assert!(play.noclip);
+        assert!(play.debug_body_visible());
+        let (pos1, yaw1) = play.debug_body_pose();
+        assert_eq!(pos1, pos0);
+        assert_eq!(yaw1, yaw0);
+        play.frame(1.0, KEY_W, 0.0, 0.0);
+        let (pos_fly, _) = play.debug_body_pose();
+        assert_eq!(pos_fly, pos0, "free-fly leaves Bond where he stood");
+        play.frame(1.0 / 60.0, 0, 0.0, 0.0);
+        play.frame(1.0 / 60.0, KEY_N, 0.0, 0.0);
+        assert!(!play.noclip);
+        assert!(!play.debug_body_visible());
+        // Sister: walking on foot moves the body pose; free-fly does not.
+        let mut walk = play_at_origin();
+        settle(&mut walk);
+        step_n(&mut walk, 30, KEY_W);
+        let (walked, _) = walk.debug_body_pose();
+        assert!(walked[2] > pos0[2] + 1.0, "{walked:?}");
+        assert!(!walk.debug_body_visible());
+    }
+
+    #[test]
+    fn debug_body_pose_follows_bond_after_a_walk_then_n() {
+        let mut play = play_at_origin();
+        settle(&mut play);
+        let (start, _) = play.debug_body_pose();
+        step_n(&mut play, 30, KEY_W);
+        let (walked, yaw) = play.debug_body_pose();
+        assert!(walked[2] > start[2] + 1.0, "{walked:?}");
+        play.frame(1.0 / 60.0, KEY_N, 0.0, 0.0);
+        assert!(play.debug_body_visible());
+        let (shown, shown_yaw) = play.debug_body_pose();
+        assert_eq!(shown, walked);
+        assert_eq!(shown_yaw, yaw);
+        // Sister: the shown pose is not the spawn pose.
+        assert_ne!(shown, start);
     }
 }
