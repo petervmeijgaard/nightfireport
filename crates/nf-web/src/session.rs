@@ -1,7 +1,8 @@
 //! The worker's canvas: a clear until a level is loaded, then the static world
 //! with Bond on foot. The load builds the collision world and spawns him; the
 //! frame loop steps him at 60 Hz and draws the camera between those ticks.
-//! N toggles the free-fly camera.
+//! N toggles the free-fly camera. Free-fly also shows Bond's bind-pose body
+//! (skin 0x05000007) at his root; first-person on foot hides it.
 //!
 //! WebGL2 stays on the clear. The level shader uses storage buffers, and this
 //! build does not carry a second renderer for that backend.
@@ -31,6 +32,7 @@ struct FlyView {
     cam: nf_view::Camera,
     play: nf_view::foot::Play,
     mirror: bool,
+    body: Option<nf_view::fly::BondBodyLoad>,
 }
 
 struct World {
@@ -100,13 +102,15 @@ impl Session {
             let loaded = read_files_bin_named(&disc, name).map_err(js_err)?;
             let read_s = t0.elapsed().as_secs_f64();
             let level = nf_view::fly::parse_level(&loaded.bytes).map_err(js_err)?;
+            let skeletons = nf_view::fly::skeletons_from_archive(&loaded.bytes).map_err(js_err)?;
             let level_name = loaded.name.clone();
             let entry_bytes = loaded.entry_bytes;
             let files_bin_bytes = loaded.files_bin_bytes;
             let index_bytes = loaded.index_bytes;
             drop(loaded);
             let t1 = web_time::Instant::now();
-            let scene = nf_view::fly::scene_from_level(&level);
+            let mut scene = nf_view::fly::scene_from_level(&level);
+            let body = nf_view::fly::attach_bond_body(&mut scene, &level, &skeletons);
             let scene_s = t1.elapsed().as_secs_f64();
             let limits = self.world.borrow().gpu.device.limits();
             let vbytes = scene.vertices.len() * std::mem::size_of::<nf_view::scene::Vertex>();
@@ -135,6 +139,7 @@ impl Session {
                 )));
             }
             let text = nf_view::fly::summary(&scene);
+            let body_text = nf_view::fly::bond_body_report(body);
             let player1 = scene.start;
             let mut cam = nf_view::fly::camera(&scene);
             let mirror = scene.mirror_x;
@@ -151,6 +156,18 @@ impl Session {
                     false,
                 )
             };
+            if let Some(body) = body {
+                let world = self.world.borrow();
+                let pal = nf_view::fly::bond_body_palette(
+                    &renderer.skin_layout,
+                    body,
+                    false,
+                    [0.0; 3],
+                    0.0,
+                );
+                let cols = nf_view::fly::bond_body_colours(&renderer.skin_layout);
+                renderer.upload_skin(&world.gpu.queue, &pal, &cols);
+            }
             let gpu_s = t2.elapsed().as_secs_f64();
             drop(scene);
             let t3 = web_time::Instant::now();
@@ -179,9 +196,10 @@ impl Session {
                 cam,
                 play,
                 mirror,
+                body,
             });
             Ok(format!(
-                "level {}\nFILES.BIN entry {} bytes of {}\nACTION.ELF {} bytes (the file index)\nread {read_s:.2}s\nscene {scene_s:.2}s\ncollision {collision_s:.2}s\ngpu upload {gpu_s:.2}s\n{text}\n{bond_text}",
+                "level {}\nFILES.BIN entry {} bytes of {}\nACTION.ELF {} bytes (the file index)\nread {read_s:.2}s\nscene {scene_s:.2}s\ncollision {collision_s:.2}s\ngpu upload {gpu_s:.2}s\n{text}\n{body_text}\n{bond_text}",
                 level_name, entry_bytes, files_bin_bytes, index_bytes
             ))
         })();
@@ -195,7 +213,10 @@ impl Session {
         let height = height.max(1);
         world.gpu.config.width = width;
         world.gpu.config.height = height;
-        world.gpu.surface.configure(&world.gpu.device, &world.gpu.config);
+        world
+            .gpu
+            .surface
+            .configure(&world.gpu.device, &world.gpu.config);
         world.depth = nf_view::gpu::depth_view(&world.gpu.device, width, height);
     }
 
@@ -247,6 +268,17 @@ impl Session {
             return;
         };
         view.play.frame(dt, keys, dx, dy);
+        if let Some(body) = view.body {
+            let (pos, yaw) = view.play.debug_body_pose();
+            let pal = nf_view::fly::bond_body_palette(
+                &view.renderer.skin_layout,
+                body,
+                view.play.debug_body_visible(),
+                pos,
+                yaw,
+            );
+            view.renderer.upload_palette(&world.gpu.queue, &pal);
+        }
         view.cam.pos.x = view.play.cam_pos[0];
         view.cam.pos.y = view.play.cam_pos[1];
         view.cam.pos.z = view.play.cam_pos[2];
